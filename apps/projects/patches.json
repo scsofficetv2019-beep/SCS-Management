@@ -1,0 +1,55 @@
+[
+    {
+        "find":  "case \u0027logout\u0027: if (S.role)",
+        "replace":  "case \u0027logout\u0027: if (window.SCS \u0026\u0026 SCS.signOut) { SCS.signOut(); break; } if (S.role)"
+    },
+    {
+        "rx":  "function loginView\\(\\) \\{.*?All Rights Reserved\\.\u003c/footer\u003e\u003c/div\u003e\u0027;\\s*\\}",
+        "replace":  "/* SCS: পিন-লগইন স্ক্রিন বাদ (SCS অ্যাকাউন্টই লগইন) */\nfunction loginView() { return SCS.startHTML(); }"
+    },
+    {
+        "find":  "function billForm(x, kind) {",
+        "replace":  "/* v16: কালেকশনের পেমেন্টের তথ্য — SCS Collection এ যায় */\nfunction scsPayFields(x) {\n  var m = x.method || \u0027cash\u0027, acc = window.__scsColAccts || [];\n  var opt = function (v, l) { return \u0027\u003coption value=\"\u0027 + v + \u0027\"\u0027 + (m === v ? \u0027 selected\u0027 : \u0027\u0027) + \u0027\u003e\u0027 + l + \u0027\u003c/option\u003e\u0027; };\n  var vis = function (on) { return on ? \u0027\u0027 : \u0027 style=\"display:none\"\u0027; };\n  return \u0027\u003cdiv class=\"col-span-2 rounded-xl border border-emerald-300 bg-emerald-50/60 dark:bg-emerald-950/20 p-2.5 grid grid-cols-2 gap-2\"\u003e\u0027 +\n    \u0027\u003cdiv class=\"col-span-2 text-[11px] font-bold text-emerald-800 dark:text-emerald-300\"\u003e\u0027 + L(\u0027Payment details — saved to SCS Collection too\u0027, \u0027পেমেন্টের তথ্য — SCS Collection এও যাবে\u0027) + \u0027\u003c/div\u003e\u0027 +\n    fld(L(\u0027Payment method\u0027, \u0027পেমেন্টের মাধ্যম\u0027), \u0027\u003cselect name=\"method\" class=\"\u0027 + INP + \u0027\" onchange=\"var v=this.value;[].forEach.call(this.form.querySelectorAll(\\\u0027[data-pm]\\\u0027),function(e){e.style.display=e.getAttribute(\\\u0027data-pm\\\u0027).indexOf(v)\u003e=0?\\\u0027\\\u0027:\\\u0027none\\\u0027})\"\u003e\u0027 + opt(\u0027cash\u0027, L(\u0027Cash\u0027, \u0027ক্যাশ\u0027)) + opt(\u0027cheque\u0027, L(\u0027Cheque\u0027, \u0027চেক\u0027)) + opt(\u0027transfer\u0027, L(\u0027Bank Transfer\u0027, \u0027ব্যাংক ট্রান্সফার\u0027)) + \u0027\u003c/select\u003e\u0027) +\n    fld(L(\u0027Bill No (optional)\u0027, \u0027বিল নং (ঐচ্ছিক)\u0027), inp(\u0027billNo\u0027, x.billNo)) +\n    \u0027\u003cdiv data-pm=\"cheque transfer\"\u0027 + vis(m !== \u0027cash\u0027) + \u0027\u003e\u0027 + fld(L(\u0027Bank name\u0027, \u0027ব্যাংকের নাম\u0027), inp(\u0027bank\u0027, x.bank)) + \u0027\u003c/div\u003e\u0027 +\n    \u0027\u003cdiv data-pm=\"cheque\"\u0027 + vis(m === \u0027cheque\u0027) + \u0027\u003e\u0027 + fld(L(\u0027Cheque No\u0027, \u0027চেক নং\u0027), inp(\u0027chequeNo\u0027, x.chequeNo)) + \u0027\u003c/div\u003e\u0027 +\n    \u0027\u003cdiv data-pm=\"cheque\"\u0027 + vis(m === \u0027cheque\u0027) + \u0027\u003e\u0027 + fld(L(\u0027Cheque date\u0027, \u0027চেকের তারিখ\u0027), inp(\u0027chequeDate\u0027, x.chequeDate, \u0027date\u0027)) + \u0027\u003c/div\u003e\u0027 +\n    fld(L(\u0027Received by\u0027, \u0027টাকা গ্রহণকারী\u0027), inp(\u0027receiver\u0027, x.receiver)) +\n    fld(L(\u0027Deposited to (account)\u0027, \u0027কোন অ্যাকাউন্টে জমা\u0027), inp(\u0027acct\u0027, x.acct, \u0027text\u0027, \u0027\u0027, \u0027list=\"scsAcctList\" autocomplete=\"off\"\u0027) + \u0027\u003cdatalist id=\"scsAcctList\"\u003e\u0027 + acc.map(function (a) { return \u0027\u003coption value=\"\u0027 + esc(a) + \u0027\"\u003e\u0027; }).join(\u0027\u0027) + \u0027\u003c/datalist\u003e\u0027) +\n    fld(L(\u0027Contact No (optional)\u0027, \u0027যোগাযোগ নম্বর (ঐচ্ছিক)\u0027), inp(\u0027contact\u0027, x.contact)) + \u0027\u003c/div\u003e\u0027;\n}\nfunction billForm(x, kind) {"
+    },
+    {
+        "find":  "fld(L(\u0027Purpose / Note\u0027, \u0027উদ্দেশ্য / নোট\u0027), inp(\u0027note\u0027, x.note, \u0027text\u0027, pay ?",
+        "replace":  "(pay ? scsPayFields(x) : \u0027\u0027) +\n    fld(L(\u0027Purpose / Note\u0027, \u0027উদ্দেশ্য / নোট\u0027), inp(\u0027note\u0027, x.note, \u0027text\u0027, pay ?"
+    },
+    {
+        "find":  "r.kind = g(\u0027kind\u0027); r.amount = n(g(\u0027amount\u0027)); r.vat = n(g(\u0027vat\u0027)); r.tax = 0; r.ait = 0; }",
+        "replace":  "r.kind = g(\u0027kind\u0027); r.amount = n(g(\u0027amount\u0027)); r.vat = n(g(\u0027vat\u0027)); r.tax = 0; r.ait = 0; if (r.kind === \u0027payment\u0027) { [\u0027method\u0027, \u0027billNo\u0027, \u0027bank\u0027, \u0027chequeNo\u0027, \u0027chequeDate\u0027, \u0027receiver\u0027, \u0027acct\u0027, \u0027contact\u0027].forEach(function (k) { r[k] = String(g(k) || \u0027\u0027).trim(); }); } }"
+    },
+    {
+        "replace":  "function pinGate(fn, why) {\n  /* SCS: ইউজার পিন নেই — অ্যাকাউন্টই যথেষ্ট; শুধু অ্যাডমিন পিনের জায়গায় পিন চাওয়া হয়। ডিলিটের আগে শুধু \u0027নিশ্চিত?\u0027 প্রশ্ন */\n  if (!/admin|অ্যাডমিন/i.test(String(why || \u0027\u0027))) {\n    var __w = String(why || \u0027\u0027).replace(/\u003c[^\u003e]+\u003e/g, \u0027\u0027);\n    if (/delete|ডিলিট|মুছ/i.test(__w)) { closeModal(); return SCS.dialog(\u0027confirm\u0027, __w.replace(/Enter the PIN to confirm\\.|নিশ্চিত করতে পিন দিন।|Enter the PIN to delete this entry\\.|এই এন্ট্রি ডিলিট করতে পিন দিন।/g, \u0027\u0027).trim() || L(\u0027Delete this entry?\u0027, \u0027এই এন্ট্রি ডিলিট করবেন?\u0027)).then(function (ok) { if (ok) fn(\u0027scs-account\u0027); }); }\n    closeModal(); return fn(\u0027scs-account\u0027);\n  }",
+        "find":  "function pinGate(fn, why) {"
+    },
+    {
+        "replace":  "function askPin() {\n  /* SCS: ইউজার পিন নেই — অ্যাকাউন্টই যথেষ্ট */\n  return Promise.resolve(\u0027scs-user\u0027);\n}\nfunction __scsOldAskPin() {",
+        "in":  "bill",
+        "find":  "function askPin() {"
+    },
+    {
+        "find":  "if ([\u0027logo\u0027, \u0027print\u0027, \u0027billset\u0027, \u0027data\u0027, \u0027sec\u0027].indexOf(S.atab) \u003c 0) S.atab = \u0027sec\u0027;",
+        "replace":  "if ([\u0027logo\u0027, \u0027print\u0027, \u0027billset\u0027, \u0027data\u0027, \u0027sec\u0027, \u0027col\u0027].indexOf(S.atab) \u003c 0) S.atab = \u0027sec\u0027;"
+    },
+    {
+        "find":  "[\u0027sec\u0027, \u0027Security \u0026 Privacy\u0027, \u0027সিকিউরিটি ও প্রাইভেসি\u0027, \u0027shield\u0027]]",
+        "replace":  "[\u0027sec\u0027, \u0027Security \u0026 Privacy\u0027, \u0027সিকিউরিটি ও প্রাইভেসি\u0027, \u0027shield\u0027], [\u0027col\u0027, \u0027SCS Collection\u0027, \u0027SCS কালেকশন\u0027, \u0027bill\u0027]]"
+    },
+    {
+        "find":  "  } else if (S.atab === \u0027billset\u0027) {",
+        "replace":  "  } else if (S.atab === \u0027col\u0027) {\n    body = window.scsPjColTab ? window.scsPjColTab() : \u0027\u0027;\n  } else if (S.atab === \u0027billset\u0027) {"
+    },
+
+    {
+        "in":  "app",
+        "find":  "function projectsView() {",
+        "replace":  "/* v31: সার্চে টাকার অংক লিখলে — যে প্রজেক্টের কোনো এন্ট্রি/বিল/কালেকশন/খরচ/সাব/কেমিক্যালে এই টাকা আছে সেটাও আসে */\nfunction pjAmtNum(q) { var s = String(q || \u0027\u0027).replace(/[,\\s৳]/g, \u0027\u0027).replace(/[০-৯]/g, function (d) { return \u0027০১২৩৪৫৬৭৮৯\u0027.indexOf(d); }); return /^\\d+(\\.\\d+)?$/.test(s) ? parseFloat(s) : NaN; }\nfunction pjAmtHit(p, q) {\n  var v = pjAmtNum(q); if (isNaN(v)) return false;\n  var eq = function (x) { return x !== \u0027\u0027 \u0026\u0026 x != null \u0026\u0026 !isNaN(Number(x)) \u0026\u0026 Math.abs(Number(x) - v) \u003c 0.005; };\n  var skip = { id: 1, pid: 1, sl: 1, date: 1, phone: 1, mobile: 1, contact: 1, billNo: 1, chequeNo: 1, createdAt: 1, updatedAt: 1 };\n  var found = false;\n  [\u0027entries\u0027, \u0027bills\u0027, \u0027labor\u0027, \u0027subs\u0027, \u0027subpays\u0027, \u0027chems\u0027].forEach(function (k) {\n    if (found) return;\n    (D[k] || []).forEach(function (x) {\n      if (found || x.pid !== p.id) return;\n      Object.keys(x).forEach(function (f) { if (!found \u0026\u0026 !skip[f] \u0026\u0026 typeof x[f] !== \u0027object\u0027 \u0026\u0026 eq(x[f])) found = true; });\n    });\n  });\n  if (!found) { var s = pStats(p.id); [\u0027exp\u0027, \u0027bill\u0027, \u0027recv\u0027, \u0027due\u0027, \u0027profit\u0027, \u0027net\u0027, \u0027gcoll\u0027].forEach(function (f) { if (!found \u0026\u0026 eq(Math.round((s[f] || 0) * 100) / 100)) found = true; }); }\n  return found;\n}\nfunction projectsView() {"
+    },
+    {
+        "in":  "app",
+        "find":  "(!q || (p.name + \u0027 \u0027 + (p.client || \u0027\u0027) + \u0027 \u0027 + (p.location || \u0027\u0027)).toLowerCase().indexOf(q) \u003e= 0); }); list = sortP(list);",
+        "replace":  "(!q || (p.name + \u0027 \u0027 + (p.client || \u0027\u0027) + \u0027 \u0027 + (p.location || \u0027\u0027)).toLowerCase().indexOf(q) \u003e= 0 || pjAmtHit(p, q)); }); list = sortP(list);"
+    }
+
+]

@@ -1,10 +1,19 @@
 <!doctype html>
 <html>
   <head>
+<!-- ============ SCS Management: অ্যাকাউন্ট + Supabase ইঞ্জিন (tools/build-app.ps1 দিয়ে তৈরি) ============ -->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+<link rel="manifest" href="../../manifest.webmanifest" />
+<link rel="icon" type="image/png" href="../../assets/icon-192.png" />
+<script src="../../assets/config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
+<script src="../../assets/scs-core.js?v=202612021534"></script>
+<script src="adapter-pre.js?v=202612021534"></script>
+<script src="../../assets/gas/host.js?v=202612021534" data-app="leave" data-server="adapter.gs"></script>
+<!-- ============ আসল অ্যাপ (Apps Script Index.html) ============ -->
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>SCS Leave Application</title>
-    <link rel="icon" type="image/png" href="/assets/icon-192.png" /><link rel="manifest" href="/manifest.webmanifest" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;600;700&display=swap" rel="stylesheet" media="print" onload="this.media='all'">
 <style>:root{--pink:#e5007d;--pink2:#c4006b;--pk50:#fff0f8;--pk100:#ffe0f1;--bg:#f8fafc;--card:#fff;--bd:#e2e8f0;--tx:#0f172a;--mu:#64748b;--chip:#f1f5f9}
 body.dark{--bg:#020617;--card:#0f172a;--bd:#1e293b;--tx:#f1f5f9;--mu:#94a3b8;--chip:#1e293b;--pk50:#3b0a26;--pk100:#4a0d2f}
@@ -151,26 +160,13 @@ body.fit .table-wrap{overflow:visible}body.fit table{font-size:11px}body.fit td{
 </style>
   </head>
   <body>
-    <!-- SCS Management: Supabase + অ্যাকাউন্ট (অ্যাপের নিজের স্ক্রিপ্টের আগে লোড হতে হবে) -->
-    <script src="/assets/config.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.min.js"></script>
-    <script src="/assets/scs-core.js"></script>
-    <script src="/assets/gas-bridge.js"></script>
-    <script src="backend.js"></script>
     
-    <div id="loginView" class="login-wrap hidden">
-<div class="lhead"><div class="lbrand"><div class="sq">SCS</div><div><b>SCS Leave Application</b><small>Swarup Construction Solution</small></div></div><div style="display:flex;gap:12px;align-items:center"><div class="lq">"Honesty is our Business Capital"</div><button class="pill" onclick="toggleLang()"><span class="langtxt">বাংলা</span></button></div></div>
-<div class="lmain"><div id="loginCard" class="lcard"><div class="center"><div class="lock"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0110 0v4"/></svg></div><div style="font-weight:700;font-size:18px">Enter Security PIN</div></div>
-<input id="pinInput" type="password" maxlength="4" style="display:none" />
-<div class="dots" id="pinDots"><i></i><i></i><i></i><i></i></div><div class="keypad" id="pinPad"></div>
-<button id="loginGo" class="lgo login-btn" disabled>Authorize &amp; Enter &rarr;</button></div>
-</div>
-<div class="lfoot">&copy; 2026 Swarup Construction Solution (SCS). All Rights Reserved.</div></div>
+    <div id="loginView" class="hidden"><input id="pinInput" type="hidden" /><div id="pinDots"></div><div id="pinPad"></div><button id="loginGo" disabled hidden></button><div id="loginCard"></div></div>
 
-    <div id="appView">
-<header class="apphead"><div class="brand"><div class="logo"><img data-scs-logo alt="SCS" style="width:32px;height:32px;object-fit:contain;border-radius:8px;background:#fff" />SCS Leave Application</div><div class="tag"><b>Swarup Construction Solution</b><em>"Honesty is our Business Capital"</em></div></div>
-<div class="hbtns"><button id="hSync" class="hb syncbtn" onclick="syncNow()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Sync</span></button><button class="hb" onclick="toggleTheme()" title="Dark / Light"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg></button></div></header>
-<nav class="navbar"><button id="navDash" class="pill" onclick="setView('dashboard')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</button><button id="navForm" class="pill" onclick="setView('form')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg>New Application</button><button id="navHist" class="pill" onclick="setView('history')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Leave Record</button><button id="navAdmin" class="pill adm" onclick="openApprover()"><span style="color:#059669;display:flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>Admin</button><button class="pill bell" onclick="toggleNotifications()" title="Notifications"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg><span id="noteBadge" class="badge-dot hidden"></span></button></nav>
+    <div id="appView" class="hidden">
+<header class="apphead"><div class="brand"><div class="logo"><i>SCS</i>SCS Leave Application</div><div class="tag"><b>Swarup Construction Solution</b><em>"Honesty is our Business Capital"</em></div></div>
+<div class="hbtns"><button id="hSync" class="hb syncbtn" onclick="syncNow()"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 11-3-6.7L21 8"/><path d="M21 3v5h-5"/></svg><span>Sync</span></button><button class="hb keep" onclick="toggleLang()" title="Language"><span class="langtxt">বাংলা</span></button><button class="hb" onclick="toggleTheme()" title="Dark / Light"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg></button><button class="hb out" onclick="logout()" title="Logout"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 21H5a2 2 0 01-2-2V5a2 2 0 012-2h4"/><path d="M16 17l5-5-5-5M21 12H9"/></svg></button></div></header>
+<nav class="navbar"><button id="navDash" class="pill" onclick="setView('dashboard')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>Dashboard</button><button id="navForm" class="pill" onclick="setView('form')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg>Leave Application</button><button id="navHist" class="pill" onclick="setView('history')"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></svg>Leave Record</button><button id="navAdmin" class="pill adm" onclick="openApprover()"><span style="color:#059669;display:flex"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></span>Admin</button><button class="pill bell" onclick="toggleNotifications()" title="Notifications"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 10-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 01-3.4 0"/></svg><span id="noteBadge" class="badge-dot hidden"></span></button></nav>
 <div id="subnav" class="subnav hidden"></div>
       <div class="wrap">
 
@@ -1501,7 +1497,7 @@ function sysNotify(msg){if('Notification' in window&&Notification.permission==='
 document.addEventListener('pointerdown',function f(){if(document.getElementById('loginView').classList.contains('hidden')){document.removeEventListener('pointerdown',f);if('Notification' in window&&Notification.permission==='default'){try{Notification.requestPermission();}catch(e){}}}});
 async function pollNew(){if(document.getElementById('appView').classList.contains('hidden'))return;try{var r=await callServer('getBootstrapData',[]);if(!r||!r.ok)return;var have={};state.notifications.forEach(function(n){have[nId(n)]=1;});var fresh=(r.notifications||[]).filter(function(n){return !have[nId(n)];});
   var ae=document.activeElement,typing=ae&&/INPUT|TEXTAREA|SELECT/.test(ae.tagName);applyBoot(r,typing);if(typing)renderNotifications();fresh.slice(0,3).forEach(function(n){sysNotify(n.message);showToast(n.message);});}catch(e){}}
-setInterval(pollNew,300000);document.addEventListener('visibilitychange',function(){if(!document.hidden)pollNew();});
+setInterval(pollNew,40000);document.addEventListener('visibilitychange',function(){if(!document.hidden)pollNew();});
 /* ---- sync: spin in place, then "Updated" ---- */
 syncNow=async function(){var bs=document.querySelectorAll('.syncbtn');bs.forEach(function(b){b.classList.add('spin');});try{var r=await callServer('syncNow',[]);if(r&&r.ok){applyBoot(r);showToast('Updated');}else showToast('Sync failed');}catch(e){showToast('Sync failed');}finally{bs.forEach(function(b){b.classList.remove('spin');});}};
 /* ---- speed: render only the visible view, light cache ---- */
@@ -1615,7 +1611,7 @@ matrixHtml=function(){var R=empSum(),by={},mb=0;R.forEach(function(x){by[x.e.emp
 registerHtml=function(){var ym=regYM(),y=+ym.slice(0,4),m=+ym.slice(5,7),dim=new Date(y,m,0).getDate(),R=empSum(),colT=Array(dim+1).fill(0),WL=['S','M','T','W','T','F','S'];
   var th='<th class="c">SL</th><th class="en">Employee</th>';for(var d=1;d<=dim;d++){var wd=new Date(y,m-1,d).getDay();th+='<th class="c dy'+(wd===5?' fr':'')+'">'+d+'<br><small>'+WL[wd]+'</small></th>';}
   th+='<th class="c">Month</th><th class="c">Taken</th><th class="c">Remaining</th><th class="c">Extra</th>';var tm=0,tt=0,tr=0,te=0;
-  var rows=R.map(function(x){var e=x.e,cells='',mon=0;for(var d=1;d<=dim;d++){var ds=ym+'-'+pad2(d),wd=new Date(y,m-1,d).getDay(),a=state.applications.find(function(z){return z.employeeId===e.employeeId&&z.status!=='Rejected'&&z.fromDate<=ds&&ds<=z.toDate;});
+  var rows=R.map(function(x){var e=x.e,cells='',mon=0;for(var d=1;d<=dim;d++){var ds=ym+'-'+pad2(d),wd=new Date(y,m-1,d).getDay(),a=state.applications.find(function(z){return z.employeeId===e.employeeId&&z.fromDate<=ds&&ds<=z.toDate;});
       var c=a?(a.status==='Approved'?'<td class="c lv" title="'+h(a.leaveType)+'">L</td>':'<td class="c pn" title="'+h(a.leaveType)+'">P</td>'):'<td class="c'+(wd===5?' fr':'')+'"></td>';if(a&&a.status==='Approved'){mon++;colT[d]++;}cells+=c;}
     tm+=mon;tt+=x.s.taken;tr+=x.s.remaining;te+=x.s.extra;return '<tr><td class="c">'+(e.slNo||x.i)+'</td><td class="en">'+ecell(e)+'</td>'+cells+'<td class="c"><b>'+mon+'</b></td><td class="c v-t">'+x.s.taken+'</td><td class="c v-r">'+x.s.remaining+'</td>'+exC(x.s.extra)+'</tr>';}).join('');
   var f='<tr class="tf"><td colspan="2" class="c"><b>Total</b></td>';for(var d2=1;d2<=dim;d2++)f+='<td class="c">'+(colT[d2]||'')+'</td>';f+='<td class="c"><b>'+tm+'</b></td><td class="c v-t">'+tt+'</td><td class="c v-r">'+tr+'</td><td class="c '+(te?'ex':'')+'">'+(te?'+'+te:0)+'</td></tr>';
@@ -1688,159 +1684,170 @@ async function saveAprOrder(){var pin=await openPinModal('Admin PIN For Save');i
 var _rap7=renderApprover;renderApprover=function(){_rap7();var t=state.approverTab,M=document.getElementById('managerApr');M.classList.toggle('hidden',t!=='approvers');if(t==='approvers'&&!M.contains(document.activeElement))renderApprovers();};
 renderAll();
 
+/* ===== v8: Backup / Restore / Reset (JSON) + Google Drive auto backup ===== */
+ICO.bk='<path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>';
+SUBS.approver.push(['backup','Backup & Reset','bk']);
+Object.assign(DICT,{'Backup & Reset':'ব্যাকআপ ও রিসেট','Admin PIN For Backup':'ব্যাকআপের জন্য অ্যাডমিন পিন','Admin PIN For Restore':'রিস্টোরের জন্য অ্যাডমিন পিন','Admin PIN (1/3)':'অ্যাডমিন পিন (১/৩)','Admin PIN (2/3)':'অ্যাডমিন পিন (২/৩)','Admin PIN (3/3)':'অ্যাডমিন পিন (৩/৩)'});
+document.getElementById('managerApr').insertAdjacentHTML('afterend','<div id="managerBk" class="hidden"></div><div id="bkModal" class="modal hidden" style="z-index:58"></div><div id="bkReset" class="modal hidden" style="z-index:58"></div>');
+document.head.insertAdjacentHTML('beforeend','<style>'+
+'.bk-h{font-size:15px;font-weight:800;margin:0 0 2px}.bk-sub{font-size:12px;color:var(--mu);margin:0 0 12px}'+
+'.bk-box{border:1px solid var(--bd);border-radius:14px;padding:12px;margin-bottom:10px}.bk-box>b{display:block;font-size:13px;margin-bottom:8px}'+
+'.bk-seg{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}.bk-seg button{border:1px solid var(--bd);background:var(--card);color:var(--tx);border-radius:12px;padding:6px 12px;font-size:12px;font-weight:700;cursor:pointer}'+
+'.bk-seg button.on{background:var(--pink);border-color:var(--pink);color:#fff}'+
+'.bk-row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.bk-row .field{height:36px;font-size:13px;width:auto}'+
+'.bk-note{font-size:11.5px;color:var(--mu);margin:6px 0}.bk-ok{font-size:12px;font-weight:700;color:#059669;margin-top:6px}.bk-err{font-size:12px;font-weight:700;color:#e11d48;margin-top:6px}'+
+'.bk-sum{background:var(--chip);border-radius:12px;padding:10px;font-size:12px;line-height:1.6;margin:8px 0}'+
+'.bk-danger{border-color:#fecdd3;background:rgba(225,29,72,.05)}.bk-danger>b{color:#e11d48}'+
+'.bk-warn{background:#fff1f2;border:1px solid #fecdd3;color:#9f1239;border-radius:12px;padding:10px;font-size:12.5px;font-weight:700}body.dark .bk-warn{background:#3b0a1a;color:#fecdd3;border-color:#881337}'+
+'.bk-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:10px;align-items:end}.bk-grid label{font-size:11.5px;font-weight:700;color:var(--mu);display:block;margin-bottom:4px}.bk-grid .field{height:36px;font-size:13px}'+
+'.bk-grid label.bk-sw,.bk-grid label.bk-opt{display:flex;color:var(--tx);font-size:12.5px}.bk-sw{display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:700;height:36px;user-select:none}.bk-sw input{display:none}'+
+'.bk-sw .bk-tg{display:block;position:relative;width:40px;height:22px;border-radius:999px;background:#cbd5e1;transition:background .2s;flex:none}.bk-sw .bk-tg:after{content:"";position:absolute;left:3px;top:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.3);transition:left .2s}'+
+'.bk-sw input:checked+.bk-tg{background:#16a34a}.bk-sw input:checked+.bk-tg:after{left:21px}'+
+'.bk-st{font-size:12px;color:var(--mu);display:flex;flex-direction:column;gap:3px;margin-top:10px}.bk-st a,.bk-files a{color:var(--pink);text-decoration:underline}'+
+'.bk-files{font-size:12px}.bk-files td{padding:6px 8px;vertical-align:middle}.bk-opt{display:flex;gap:8px;align-items:flex-start;font-size:12.5px;margin:6px 0;cursor:pointer}'+
+'</style>');
+var BK={scope:'all',year:String(new Date().getFullYear()),month:'',from:'',to:'',msgE:null,msgR:null,rf:null,mode:'merge',withSet:true,withPin:false,ab:null,abDraft:null,abMsg:null,abBusy:'',rs:{step:0,token:'',what:'leave',err:'',ok:''}};
+(function(){var n=new Date(),p=function(x){return String(x).padStart(2,'0');};BK.month=n.getFullYear()+'-'+p(n.getMonth()+1);BK.to=n.getFullYear()+'-'+p(n.getMonth()+1)+'-'+p(n.getDate());BK.from=n.getFullYear()+'-'+p(n.getMonth()+1)+'-01';})();
+function L(bn,en){return LANG==='bn'?bn:en;}
+function bkStamp(){var d=new Date(),p=function(x){return String(x).padStart(2,'0');};return d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+'_'+p(d.getHours())+'-'+p(d.getMinutes())+'-'+p(d.getSeconds());}
+function bkDownload(name,text){var blob=new Blob([text],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download=name;document.body.appendChild(a);a.click();document.body.removeChild(a);setTimeout(function(){URL.revokeObjectURL(url);},4000);}
+function bkLabel(r){return r.scope==='all'?'lifetime':r.scope==='year'?'year_'+r.from.slice(0,4):r.scope==='month'?'month_'+r.from.slice(0,7):'range_'+r.from+'_to_'+r.to;}
+function bkNote(m){return m?'<div class="'+(m.ok?'bk-ok':'bk-err')+'">'+h(m.text)+'</div>':'';}
+function bkYears(){var y={},c=new Date().getFullYear();y[c]=1;state.applications.forEach(function(a){var x=String(a.fromDate||a.timestamp||'').slice(0,4);if(/^\d{4}$/.test(x))y[x]=1;});return Object.keys(y).sort().reverse();}
+function bkScopeText(s){return s==='all'?L('লাইফটাইম (সম্পূর্ণ)','Lifetime (full)'):s==='year'?L('বছরভিত্তিক','Yearly'):s==='month'?L('মাসভিত্তিক','Monthly'):L('নির্দিষ্ট সময়','Custom date range');}
+function bkCounts(c){c=c||{};return L('কর্মী ','Employees ')+(c.employees||0)+' · '+L('আবেদন ','Applications ')+(c.applications||0)+' · '+L('নোটিফিকেশন ','Notifications ')+(c.notifications||0)+(c.signatures?' · '+L('সিগনেচার ','Signatures ')+c.signatures:'');}
+function bkFmtT(iso){if(!iso)return '—';var d=new Date(iso);return isNaN(d.getTime())?String(iso):d.toLocaleString('en-GB',{day:'2-digit',month:'short',year:'numeric',hour:'2-digit',minute:'2-digit'});}
+function bkKb(n){n=Number(n)||0;return n>1048576?(n/1048576).toFixed(1)+' MB':Math.max(1,Math.round(n/1024))+' KB';}
+
+/* ---- render ---- */
+function renderBackup(){var M=document.getElementById('managerBk');if(!M)return;
+  var seg=function(v,t){return '<button type="button" class="'+(BK.scope===v?'on':'')+'" onclick="bkSetScope(\''+v+'\')">'+t+'</button>';};
+  var sel='';
+  if(BK.scope==='year')sel='<select class="field" onchange="BK.year=this.value">'+bkYears().map(function(y){return '<option'+(y===BK.year?' selected':'')+'>'+y+'</option>';}).join('')+'</select>';
+  if(BK.scope==='month')sel='<input type="month" class="field" value="'+h(BK.month)+'" onchange="BK.month=this.value">';
+  if(BK.scope==='range')sel='<input type="date" class="field" value="'+h(BK.from)+'" onchange="BK.from=this.value"><span>–</span><input type="date" class="field" value="'+h(BK.to)+'" onchange="BK.to=this.value">';
+  var desc=BK.scope==='all'?L('সব কর্মী, সব আবেদন, নোটিফিকেশন, সিগনেচার + সব সেটিংস (অ্যাডমিন PIN, লোগো, লিভ টাইপ, অ্যাপ্রুভার, ইমেইল, অটো ব্যাকআপ কনফিগ)।','All employees, applications, notifications, signatures + all settings (admin PIN, logo, leave types, approvers, email, auto backup config).'):
+    BK.scope==='year'?L('ঐ বছরের সব আবেদন ও নোটিফিকেশন + কর্মী তালিকা।','All applications and notifications of that year + the employee list.'):
+    BK.scope==='month'?L('শুধু ঐ মাসের আবেদন ও নোটিফিকেশন + কর্মী তালিকা।','Applications and notifications of that month only + the employee list.'):
+    L('নির্দিষ্ট তারিখের মধ্যে পড়া আবেদন ও নোটিফিকেশন + কর্মী তালিকা।','Applications and notifications within the chosen dates + the employee list.');
+  var rf=BK.rf,sum='';
+  if(rf){sum='<div class="bk-sum">📄 '+h(rf.fileName)+'<br>'+L('ধরন: ','Type: ')+bkScopeText(rf.scope)+(rf.from?' ('+h(rf.from)+' → '+h(rf.to)+')':'')+'<br>'+L('এক্সপোর্টের সময়: ','Exported: ')+h(rf.exportedAtLocal||bkFmtT(rf.exportedAt))+'<br>'+bkCounts(rf.counts)+'<br>'+L('সেটিংস: ','Settings: ')+(rf.settings?L('আছে','included'):L('নেই','not included'))+'</div>';}
+  M.innerHTML='<div class="panel"><div class="bk-h">'+L('ডাটা ব্যাকআপ, রিস্টোর ও রিসেট (JSON)','Data Backup, Restore & Reset (JSON)')+'</div><p class="bk-sub">'+L('অ্যাপের সব ডাটা ও সেটিংস JSON ফাইলে ব্যাকআপ রাখুন। কিছু হারালে এই ফাইল থেকে আবার ফিরিয়ে আনা যাবে। প্রতিটি কাজে অ্যাডমিন PIN লাগবে।','Keep a JSON backup of all app data and settings. If anything is lost you can bring it back from this file. Every action needs the admin PIN.')+'</p>'+
+  '<div class="bk-box"><b>'+L('১) ব্যাকআপ (ডাউনলোড)','1) Backup (download)')+'</b><div class="bk-seg">'+seg('all',L('সম্পূর্ণ লাইফটাইম','Lifetime (everything)'))+seg('year',L('বছরভিত্তিক','Yearly'))+seg('month',L('মাসভিত্তিক','Monthly'))+seg('range',L('নির্দিষ্ট সময়','Custom dates'))+'</div>'+
+  (sel?'<div class="bk-row">'+sel+'</div>':'')+'<div class="bk-note">'+desc+'</div><button class="btn gn" style="padding:8px 16px" onclick="bkExport()">'+L('JSON ব্যাকআপ ডাউনলোড','Download JSON backup')+'</button>'+bkNote(BK.msgE)+'</div>'+
+  '<div class="bk-box"><b>'+L('২) রিস্টোর (ফাইল থেকে ফিরিয়ে আনা)','2) Restore (from a file)')+'</b><input type="file" id="bkFile" accept=".json,application/json" onchange="bkOnFile(this)" style="font-size:12px;max-width:100%">'+
+  '<div class="bk-note">'+L('অথবা নিচের "অটো ব্যাকআপ" তালিকা থেকে গুগল ড্রাইভের ফাইল বেছে নিন।','Or pick a Google Drive file from the "Auto backup" list below.')+'</div>'+sum+
+  (rf?'<button class="btn o" style="padding:8px 16px" onclick="bkOpenRestore()">⟲ '+L('এই ফাইল থেকে রিস্টোর করুন…','Restore from this file…')+'</button>':'')+bkNote(BK.msgR)+'</div>'+
+  '<div class="bk-box bk-danger"><b>'+L('৩) সম্পূর্ণ ডাটাবেজ রিসেট','3) Full database reset')+'</b><div class="bk-note" style="color:inherit">'+L('আগে সম্পূর্ণ লাইফটাইম ব্যাকআপ ফাইল ডাউনলোড করতে হবে। তারপর ৩ ধাপের সতর্কতা ও প্রতি ধাপে অ্যাডমিন PIN। রিসেটের পর ওই ফাইল দিয়ে সব ফেরানো যাবে।','A full lifetime backup must be downloaded first, then 3 warning steps each with the admin PIN. You can bring everything back from that file afterwards.')+'</div><button class="btn r" style="padding:8px 16px" onclick="bkOpenReset()">'+L('সম্পূর্ণ রিসেট শুরু করুন','Start full reset')+'</button></div></div>'+
+  '<div class="panel" id="bkAuto">'+bkAutoHtml()+'</div>';
+}
+function bkSetScope(v){BK.scope=v;BK.msgE=null;renderBackup();}
+
+/* ---- export ---- */
+async function bkExport(){BK.msgE=null;BK.msgR=null;var opt={year:BK.year,month:BK.month,from:BK.from,to:BK.to};
+  if(BK.scope==='range'&&(!BK.from||!BK.to)){BK.msgE={ok:false,text:L('শুরু ও শেষের তারিখ দিন','Choose the from and to dates')};return renderBackup();}
+  var pin=await openPinModal('Admin PIN For Backup');if(!pin)return;
+  var r;try{r=await runWithLoader(L('ব্যাকআপ তৈরি হচ্ছে...','Creating backup...'),function(){return callServer('getBackupJson',[BK.scope,opt,pin]);});}catch(e){r={ok:false,error:e&&e.message||String(e)};}
+  if(!r||!r.ok){BK.msgE={ok:false,text:(r&&r.error)||'Failed'};return renderBackup();}
+  if(BK.scope!=='all'&&!r.counts.applications&&!r.counts.notifications){BK.msgE={ok:false,text:L('এই সময়ে কোনো আবেদন বা নোটিফিকেশন নেই।','There is no application or notification in this period.')};return renderBackup();}
+  bkDownload('scs_leave_backup_'+bkLabel(r)+'_'+bkStamp()+'.json',r.json);
+  BK.msgE={ok:true,text:'✔ '+L('ব্যাকআপ ডাউনলোড হয়েছে','Backup downloaded')+' ('+bkScopeText(r.scope)+': '+bkCounts(r.counts)+')'};renderBackup();}
+
+/* ---- restore ---- */
+function bkParse(txt,name){var o=JSON.parse(txt);if(!o||typeof o!=='object'||Array.isArray(o))throw new Error('JSON object expected');
+  if(o.app&&o.app!=='SCS Leave Application')throw new Error('app = '+o.app);if(o.format!=='scs-leave-backup'||!o.data)throw new Error(L('SCS Leave ব্যাকআপ ফাইল নয়','not an SCS Leave backup file'));
+  var c=o.counts||{employees:(o.data.employees&&o.data.employees.rows||[]).length,applications:(o.data.applications&&o.data.applications.rows||[]).length,notifications:(o.data.notifications&&o.data.notifications.rows||[]).length};
+  return {fileName:name,json:txt,scope:o.scope||'all',from:o.from||'',to:o.to||'',exportedAt:o.exportedAt||'',exportedAtLocal:o.exportedAtLocal||'',counts:c,settings:!!(o.settings&&typeof o.settings==='object')};}
+function bkOnFile(inp){var f=inp.files&&inp.files[0];BK.msgR=null;BK.rf=null;if(!f)return renderBackup();var rd=new FileReader();
+  rd.onload=function(){try{BK.rf=bkParse(String(rd.result||''),f.name);BK.mode='merge';BK.withSet=BK.rf.settings;BK.withPin=false;}catch(e){BK.msgR={ok:false,text:L('ফাইলটি সঠিক ব্যাকআপ নয়: ','Not a valid backup file: ')+(e&&e.message||'')};}renderBackup();};
+  rd.onerror=function(){BK.msgR={ok:false,text:L('ফাইল পড়া যায়নি','Could not read the file')};renderBackup();};rd.readAsText(f);}
+async function bkFromDrive(id){var pin=await openPinModal('Admin PIN For Restore');if(!pin)return;var r;
+  try{r=await runWithLoader(L('ড্রাইভ থেকে ফাইল আনা হচ্ছে...','Loading file from Drive...'),function(){return callServer('getDriveBackupFile',[id,pin]);});}catch(e){r={ok:false,error:e&&e.message||String(e)};}
+  if(!r||!r.ok)return showToast((r&&r.error)||'Failed');
+  try{BK.rf=bkParse(r.json,r.name);BK.mode='merge';BK.withSet=BK.rf.settings;BK.withPin=false;BK.msgR=null;}catch(e){BK.msgR={ok:false,text:e.message};}renderBackup();if(BK.rf)bkOpenRestore();}
+function bkOpenRestore(){var rf=BK.rf;if(!rf)return;var full=rf.scope==='all';if(!full&&BK.mode==='replace')BK.mode='merge';
+  var radio=function(v,title,txt,dis){return '<label class="bk-opt" style="'+(dis?'opacity:.45;cursor:not-allowed':'')+'"><input type="radio" name="bkMode" '+(BK.mode===v?'checked':'')+(dis?' disabled':'')+' onchange="BK.mode=\''+v+'\'"><span><b>'+title+'</b> '+txt+'</span></label>';};
+  var m=document.getElementById('bkModal');
+  m.innerHTML='<div class="modal-body" style="max-width:520px;max-height:90vh;overflow:auto"><div style="display:flex;justify-content:space-between;align-items:center"><b style="font-size:16px">'+L('ডাটা রিস্টোর','Restore data')+'</b><button class="btn g" onclick="bkClose(\'bkModal\')">✕</button></div>'+
+  '<div class="bk-sum">📄 '+h(rf.fileName)+'<br>'+bkScopeText(rf.scope)+(rf.from?' ('+h(rf.from)+' → '+h(rf.to)+')':'')+'<br>'+bkCounts(rf.counts)+'</div>'+
+  '<div class="bk-warn" style="font-weight:600">'+L('সতর্কতা: ফাইলের ডাটা বর্তমান ডাটার জায়গায় বসবে। শুরুর আগে বর্তমান সব ডাটার একটি নিরাপত্তা ব্যাকআপ নিজে থেকে ডাউনলোড হবে এবং গুগল ড্রাইভেও একটি কপি রাখা হবে।','Warning: data in the file will replace the current data. A safety backup of all current data downloads first, and a copy is also kept on Google Drive.')+'</div>'+
+  radio('merge',L('মার্জ (প্রস্তাবিত):','Merge (recommended):'),L('ফাইলের কর্মী (Employee ID) ও আবেদন (LA ID) বর্তমানগুলোর জায়গায় বসবে বা নতুন যোগ হবে; বাকি সব যেমন আছে থাকবে।','Employees (by Employee ID) and applications (by LA ID) from the file replace the same ones or are added; everything else stays.'),false)+
+  radio('replace',L('সম্পূর্ণ প্রতিস্থাপন:','Full replace:'),L('বর্তমান সব ডাটা সরিয়ে শুধু ফাইলের ডাটা থাকবে (শুধু লাইফটাইম ফাইলে)।','Remove all current data so only the file\'s data remains (lifetime files only).'),!full)+
+  (rf.settings?'<label class="bk-opt"><input type="checkbox" '+(BK.withSet?'checked':'')+' onchange="BK.withSet=this.checked;bkOpenRestore()"><span>'+L('সেটিংসও ফিরিয়ে আনুন (লোগো, ইমেইল, অটো ব্যাকআপ কনফিগ)','Restore settings too (logo, email, auto backup config)')+'</span></label>'+
+    (BK.withSet?'<label class="bk-opt" style="margin-left:22px"><input type="checkbox" '+(BK.withPin?'checked':'')+' onchange="BK.withPin=this.checked"><span>'+L('ফাইলের অ্যাডমিন PIN-ও ফিরিয়ে আনুন (বন্ধ থাকলে বর্তমান PIN থাকবে)','Also restore the admin PIN from the file (off = keep the current PIN)')+'</span></label>':''):'')+
+  '<div class="bk-row" style="margin-top:12px;justify-content:flex-end"><button class="btn g" style="padding:8px 16px" onclick="bkClose(\'bkModal\')">'+L('বাতিল','Cancel')+'</button><button class="btn o" style="padding:8px 16px" onclick="bkRestore()">'+L('নিশ্চিত করে রিস্টোর','Confirm & Restore')+'</button></div></div>';
+  m.classList.remove('hidden');}
+function bkClose(id){document.getElementById(id).classList.add('hidden');}
+async function bkRestore(){var rf=BK.rf;if(!rf)return;BK.msgE=null;bkClose('bkModal');var pin=await openPinModal('Admin PIN For Restore');if(!pin){bkOpenRestore();return;}
+  var s;try{s=await runWithLoader(L('নিরাপত্তা ব্যাকআপ নেওয়া হচ্ছে...','Taking the safety backup...'),function(){return callServer('getBackupJson',['all',{},pin]);});}catch(e){s={ok:false,error:e&&e.message||String(e)};}
+  if(!s||!s.ok){BK.msgR={ok:false,text:L('নিরাপত্তা ব্যাকআপ নেওয়া যায়নি, তাই রিস্টোর থামানো হয়েছে: ','Safety backup failed, restore stopped: ')+((s&&s.error)||'')};return renderBackup();}
+  bkDownload('scs_leave_backup_before-restore_'+bkStamp()+'.json',s.json);
+  var r;try{r=await runWithLoader(L('ডাটা রিস্টোর হচ্ছে...','Restoring data...'),function(){return callServer('restoreBackupJson',[rf.json,BK.mode,{withSettings:!!(BK.withSet&&rf.settings),withPin:!!BK.withPin},pin]);});}catch(e){r={ok:false,error:e&&e.message||String(e)};}
+  if(!r||!r.ok){BK.msgR={ok:false,text:L('রিস্টোর হয়নি: ','Restore failed: ')+((r&&r.error)||'')};return renderBackup();}
+  var x=r.restore||{};BK.rf=null;BK.msgR={ok:true,text:'✔ '+L('রিস্টোর সম্পন্ন','Restore complete')+' ('+(BK.mode==='replace'?L('সম্পূর্ণ প্রতিস্থাপন','full replace'):L('মার্জ','merge'))+'): '+bkCounts(x)+(x.settings?' · '+L('সেটিংস ','settings ')+x.settings:'')};
+  SIG_OK=false;try{loadSigs(true);}catch(e){}updateStateFromServer(r);showToast(L('রিস্টোর সম্পন্ন','Restore complete'));renderBackup();}
+
+/* ---- reset (lifetime backup + 3 warning steps with admin PIN) ---- */
+function bkOpenReset(){BK.rs={step:0,token:'',what:'leave',err:'',ok:''};bkRenderReset();document.getElementById('bkReset').classList.remove('hidden');}
+function bkRenderReset(){var R=BK.rs,m=document.getElementById('bkReset'),body='';
+  var warns=[L('সতর্কতা ১/৩: রিসেট করলে ','Warning 1/3: Reset will remove ')+(R.what==='all'?L('সব কর্মী, সব লিভ আবেদন, লিভ রেকর্ড, নোটিফিকেশন ও সিগনেচার','all employees, leave applications, the leave record, notifications and signatures'):L('সব লিভ আবেদন, লিভ রেকর্ড ও নোটিফিকেশন','all leave applications, the leave record and notifications'))+L(' অ্যাপ ও শিট থেকে মুছে যাবে।',' from the app and the sheet.'),
+    L('সতর্কতা ২/৩: এই কাজটি ফিরিয়ে আনা যাবে না। শুধুমাত্র ডাউনলোড করা ব্যাকআপ ফাইল ও গুগল ড্রাইভের কপি থেকে ফেরানো যাবে।','Warning 2/3: This cannot be undone. Only the downloaded backup file and the Google Drive copy can bring it back.'),
+    L('সতর্কতা ৩/৩: এটি শেষ ধাপ। সঠিক অ্যাডমিন PIN দিলেই সম্পূর্ণ রিসেট সঙ্গে সঙ্গে কার্যকর হবে।','Warning 3/3: This is the final step. Entering the correct admin PIN resets immediately.')];
+  if(R.step===0){body='<p style="font-size:13px">'+L('রিসেটের আগে সম্পূর্ণ লাইফটাইম ব্যাকআপ ফাইল ডাউনলোড করতে হবে। ডাউনলোড শেষ হলে পরবর্তী ধাপ চালু হবে।','You must download a full lifetime backup file before resetting. The next step unlocks after the download.')+'</p>'+
+    '<label class="bk-opt"><input type="radio" name="bkWhat" '+(R.what==='leave'?'checked':'')+' onchange="BK.rs.what=\'leave\'"><span><b>'+L('শুধু লিভ ডাটা:','Leave data only:')+'</b> '+L('আবেদন, লিভ রেকর্ড ও নোটিফিকেশন মুছবে; কর্মী তালিকা ও সিগনেচার থাকবে।','applications, leave record and notifications are removed; employees and signatures stay.')+'</span></label>'+
+    '<label class="bk-opt"><input type="radio" name="bkWhat" '+(R.what==='all'?'checked':'')+' onchange="BK.rs.what=\'all\'"><span><b>'+L('সব ডাটা:','All data:')+'</b> '+L('সাথে কর্মী তালিকা ও সিগনেচারও মুছবে।','also removes the employee list and signatures.')+'</span></label>'+
+    '<div class="bk-note">'+L('সেটিংস (অ্যাডমিন PIN, লোগো, লিভ টাইপ, অ্যাপ্রুভার, ইমেইল, অটো ব্যাকআপ) সব অবস্থায় থাকবে।','Settings (admin PIN, logo, leave types, approvers, email, auto backup) always stay.')+'</div>'+
+    '<button class="btn gn" style="width:100%;padding:10px" onclick="bkResetBackup()">'+L('লাইফটাইম ব্যাকআপ ফাইল ডাউনলোড করুন','Download lifetime backup file')+'</button>'+(R.token?'<div class="bk-ok">✔ '+L('ব্যাকআপ ডাউনলোড হয়েছে','Backup downloaded')+'</div>':'');}
+  else body='<div class="bk-warn">'+warns[R.step-1]+'</div><p style="font-size:12px;color:var(--mu)">'+L('পরের ধাপে যেতে অ্যাডমিন PIN দিন','Enter the admin PIN to continue')+' ('+R.step+'/3)</p>';
+  var next=R.step===0?'<button class="btn r" style="flex:1;padding:10px'+(R.token?'':';opacity:.4')+'" '+(R.token?'':'disabled')+' onclick="BK.rs.step=1;bkRenderReset()">'+L('পরবর্তী ধাপ','Next')+'</button>':
+    '<button class="btn r" style="flex:1;padding:10px" onclick="bkResetConfirm()">'+(R.step<3?L('অ্যাডমিন PIN দিয়ে নিশ্চিত করুন','Confirm with admin PIN'):L('সম্পূর্ণ রিসেট করুন','Reset everything'))+'</button>';
+  m.innerHTML='<div class="modal-body" style="max-width:440px;border-color:#fecdd3"><b style="font-size:16px;color:#e11d48">'+L('ব্যাকআপ ও সম্পূর্ণ রিসেট','Backup & Full Reset')+'</b><div style="margin-top:10px">'+body+'</div>'+(R.err?'<div class="bk-err">'+h(R.err)+'</div>':'')+
+  '<div style="display:flex;gap:8px;margin-top:14px"><button class="btn g" style="flex:1;padding:10px" onclick="bkClose(\'bkReset\')">'+L('বাতিল','Cancel')+'</button>'+next+'</div></div>';}
+async function bkResetBackup(){var R=BK.rs;bkClose('bkReset');var pin=await openPinModal('Admin PIN For Backup');document.getElementById('bkReset').classList.remove('hidden');if(!pin)return;
+  var r;try{r=await runWithLoader(L('লাইফটাইম ব্যাকআপ তৈরি হচ্ছে...','Creating lifetime backup...'),function(){return callServer('getBackupJson',['all',{},pin]);});}catch(e){r={ok:false,error:e&&e.message||String(e)};}
+  if(!r||!r.ok){R.err=(r&&r.error)||'Failed';return bkRenderReset();}
+  bkDownload('scs_leave_backup_lifetime_before-reset_'+bkStamp()+'.json',r.json);R.token=r.resetToken||'';R.err='';bkRenderReset();showToast(L('লাইফটাইম ব্যাকআপ ডাউনলোড হয়েছে','Lifetime backup downloaded'));}
+async function bkResetConfirm(){var R=BK.rs;bkClose('bkReset');var pin=await openPinModal('Admin PIN ('+R.step+'/3)');document.getElementById('bkReset').classList.remove('hidden');if(!pin)return;
+  if(R.step<3){var v;try{v=await runWithLoader(L('যাচাই হচ্ছে...','Verifying...'),function(){return callServer('verifyAdminPin',[pin]);});}catch(e){v=null;}
+    if(!v||!v.ok){R.err=L('ভুল অ্যাডমিন PIN','Wrong admin PIN');return bkRenderReset();}R.err='';R.step++;return bkRenderReset();}
+  var r;try{r=await runWithLoader(L('রিসেট হচ্ছে...','Resetting...'),function(){return callServer('resetAllData',[pin,R.token,R.what]);});}catch(e){r={ok:false,error:e&&e.message||String(e)};}
+  if(!r||!r.ok){R.err=(r&&r.error)||'Failed';return bkRenderReset();}
+  bkClose('bkReset');if(R.what==='all'){SIG={};try{localStorage.removeItem('scs_sigs');}catch(e){}}SIG_OK=false;updateStateFromServer(r);showToast(L('রিসেট সম্পন্ন হয়েছে','Reset completed'));renderBackup();}
+
+/* ---- Google Drive auto backup ---- */
+function bkAutoLoad(){callServer('getAutoBackupConfig',[]).then(function(r){BK.ab=r;if(!BK.abDraft||!BK.abDirty)BK.abDraft={enabled:r.enabled,interval:r.interval,keepMode:r.keepMode,keepValue:r.keepValue,onlyChanged:r.onlyChanged,folderId:r.folderId||''};bkAutoRender();}).catch(function(e){BK.abMsg={ok:false,text:e&&e.message||String(e)};bkAutoRender();});}
+function bkEditing(el){var a=document.activeElement;return !!(el&&a&&el.contains(a)&&/^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName)&&a.type!=='checkbox'&&a.type!=='radio'&&a.type!=='file');}
+function bkAutoRender(force){var el=document.getElementById('bkAuto');if(el&&(force||!bkEditing(el)))el.innerHTML=bkAutoHtml();}
+function bkAutoSet(k,v){BK.abDraft[k]=v;BK.abDirty=true;}
+function bkAutoHtml(){var a=BK.ab,d=BK.abDraft;var head='<div class="bk-h">'+L('গুগল ড্রাইভে অটো ব্যাকআপ (JSON)','Auto backup to Google Drive (JSON)')+'</div><p class="bk-sub">'+L('নির্দিষ্ট সময় পর পর অ্যাপের সম্পূর্ণ লাইফটাইম ব্যাকআপ নিজে থেকে গুগল ড্রাইভের ফোল্ডারে সেভ হবে। পুরনো ফাইল নিজে থেকে মুছে যাবে।','A full lifetime backup is saved to a Google Drive folder automatically at the chosen interval. Old files are cleaned up automatically.')+'</p>';
+  if(!a||!d)return head+'<div class="bk-note">'+L('লোড হচ্ছে...','Loading...')+'</div>'+bkNote(BK.abMsg);
+  var ivs=[['1m',L('প্রতি ১ মিনিট','Every 1 minute')],['2m',L('প্রতি ২ মিনিট','Every 2 minutes')],['5m',L('প্রতি ৫ মিনিট','Every 5 minutes')],['15m',L('প্রতি ১৫ মিনিট','Every 15 minutes')],['30m',L('প্রতি ৩০ মিনিট','Every 30 minutes')],['1h',L('প্রতি ঘন্টা','Every hour')],['6h',L('প্রতি ৬ ঘন্টা','Every 6 hours')],['12h',L('প্রতি ১২ ঘন্টা','Every 12 hours')],['1d',L('প্রতিদিন (দৈনিক)','Daily')]];
+  var busy=BK.abBusy;
+  var files=(a.files||[]).length?'<div class="table-wrap" style="margin-top:10px"><table class="bk-files"><thead><tr><th>'+L('ফাইল','File')+'</th><th>'+L('সময়','Time')+'</th><th>'+L('সাইজ','Size')+'</th><th></th></tr></thead><tbody>'+a.files.map(function(f){return '<tr><td><a href="'+h(f.url)+'" target="_blank" rel="noopener">'+h(f.name)+'</a></td><td style="white-space:nowrap">'+bkFmtT(f.created)+'</td><td style="white-space:nowrap">'+bkKb(f.size)+'</td><td><button class="btn o" data-id="'+h(f.id)+'" onclick="bkFromDrive(this.dataset.id)">'+L('রিস্টোর','Restore')+'</button></td></tr>';}).join('')+'</tbody></table></div>':'<div class="bk-note">'+L('এখনো কোনো ব্যাকআপ ফাইল নেই।','No backup files yet.')+'</div>';
+  return head+'<div class="bk-grid">'+
+  '<div><label class="bk-sw"><input type="checkbox" '+(d.enabled?'checked':'')+' onchange="bkAutoSet(\'enabled\',this.checked)"><span class="bk-tg"></span>'+L('অটো ব্যাকআপ চালু','Auto backup on')+'</label></div>'+
+  '<div><label>'+L('কত সময় পর পর','How often')+'</label><select class="field" onchange="bkAutoSet(\'interval\',this.value)">'+ivs.map(function(x){return '<option value="'+x[0]+'"'+(d.interval===x[0]?' selected':'')+'>'+x[1]+'</option>';}).join('')+'</select></div>'+
+  '<div><label>'+L('পুরনো ফাইল রাখুন','Keep old files')+'</label><div class="bk-row" style="flex-wrap:nowrap"><input type="number" min="1" max="5000" class="field" style="width:80px" value="'+Number(d.keepValue)+'" onchange="bkAutoSet(\'keepValue\',Number(this.value))"><select class="field" onchange="bkAutoSet(\'keepMode\',this.value)"><option value="days"'+(d.keepMode==='days'?' selected':'')+'>'+L('দিন পর্যন্ত','days')+'</option><option value="count"'+(d.keepMode==='count'?' selected':'')+'>'+L('টি ফাইল','files')+'</option></select></div></div>'+
+  '<div><label class="bk-opt" style="height:36px;align-items:center;margin:0"><input type="checkbox" '+(d.onlyChanged?'checked':'')+' onchange="bkAutoSet(\'onlyChanged\',this.checked)"><span>'+L('ডাটা বদলালেই শুধু নতুন ফাইল','New file only when data changed')+'</span></label></div>'+
+  '</div><div class="bk-grid" style="margin-top:10px;grid-template-columns:1fr"><div><label>'+L('ড্রাইভ ফোল্ডার আইডি বা লিংক (ঐচ্ছিক — ফাঁকা থাকলে শিট যে ফোল্ডারে আছে সেখানে)','Drive folder ID or link (optional — blank = the folder of the sheet)')+'</label><input class="field" value="'+h(d.folderId)+'" placeholder="https://drive.google.com/drive/folders/..." onchange="bkAutoSet(\'folderId\',this.value)"></div></div>'+
+  '<div class="bk-row" style="margin-top:12px"><button class="btn b" style="padding:8px 16px" '+(busy?'disabled':'')+' onclick="bkAutoSave()">'+(busy==='save'?L('সেভ হচ্ছে...','Saving...'):L('সেটিংস সেভ করুন','Save settings'))+'</button><button class="btn gn" style="padding:8px 16px" '+(busy?'disabled':'')+' onclick="bkAutoNow()">'+(busy==='run'?L('ব্যাকআপ হচ্ছে...','Backing up...'):L('এখনই ড্রাইভে ব্যাকআপ','Backup to Drive now'))+'</button><button class="btn g" style="padding:8px 12px" onclick="bkAutoLoad()" title="Refresh">⟳</button></div>'+bkNote(BK.abMsg)+
+  '<div class="bk-st"><div>'+L('অবস্থা: ','Status: ')+(a.enabled&&a.triggerOn?'<b style="color:#059669">'+L('চালু','ON')+'</b>':'<b style="color:#e11d48">'+L('বন্ধ','OFF')+'</b>')+(a.enabled&&!a.triggerOn?' — '+L('ট্রিগার সেট হয়নি, "সেটিংস সেভ করুন" চাপুন','trigger not set, press "Save settings"'):'')+'</div>'+
+  '<div>'+L('শেষ ব্যাকআপ: ','Last backup: ')+bkFmtT(a.lastRun)+(a.lastFileUrl?' — <a href="'+h(a.lastFileUrl)+'" target="_blank" rel="noopener">'+h(a.lastFile)+'</a>':'')+'</div>'+
+  '<div>'+L('শেষ চেক: ','Last check: ')+bkFmtT(a.lastCheck)+'</div>'+
+  (a.folderUrl?'<div>'+L('ফোল্ডার: ','Folder: ')+'<a href="'+h(a.folderUrl)+'" target="_blank" rel="noopener">'+h(a.folderName)+'</a></div>':'')+
+  (a.lastError?'<div style="color:#e11d48">'+L('সমস্যা: ','Error: ')+h(a.lastError)+'</div>':'')+'</div>'+files;}
+async function bkAutoSave(){var pin=await openPinModal('Admin PIN For Save');if(!pin)return;BK.abBusy='save';BK.abMsg=null;bkAutoRender(1);var r;
+  try{r=await callServer('saveAutoBackupConfig',[BK.abDraft,pin]);}catch(e){r={ok:false,error:e&&e.message||String(e)};}BK.abBusy='';
+  if(!r||!r.ok){BK.abMsg={ok:false,text:(r&&r.error)||'Failed'};return bkAutoRender();}BK.ab=r;BK.abDirty=false;BK.abDraft={enabled:r.enabled,interval:r.interval,keepMode:r.keepMode,keepValue:r.keepValue,onlyChanged:r.onlyChanged,folderId:r.folderId||''};BK.abMsg={ok:true,text:'✔ '+L('অটো ব্যাকআপ সেটিংস সেভ হয়েছে','Auto backup settings saved')};bkAutoRender();}
+async function bkAutoNow(){var pin=await openPinModal('Admin PIN For Backup');if(!pin)return;BK.abBusy='run';BK.abMsg=null;bkAutoRender(1);var r;
+  try{r=await callServer('runAutoBackupNow',[pin]);}catch(e){r={ok:false,error:e&&e.message||String(e)};}BK.abBusy='';
+  if(!r||!r.ok){BK.abMsg={ok:false,text:L('ব্যাকআপ হয়নি: ','Backup failed: ')+((r&&r.error)||'')};return bkAutoRender();}BK.ab=r;BK.abMsg={ok:true,text:'✔ '+L('ব্যাকআপ গুগল ড্রাইভে সেভ হয়েছে','Backup saved to Google Drive')+(r.run&&r.run.file?': '+r.run.file.name:'')};bkAutoRender();}
+
+var _rap8=renderApprover;renderApprover=function(){_rap8();var t=state.approverTab,M=document.getElementById('managerBk');M.classList.toggle('hidden',t!=='backup');
+  if(t==='backup'){if(!M.innerHTML||!bkEditing(M))renderBackup();if(!BK.ab&&!BK.abLoading){BK.abLoading=true;bkAutoLoad();}}};
+renderAll();
+
     </script>
-    <script>
-/* ===== v8: SCS Management — account login, New Application, reject, realtime (logic above is kept) ===== */
-(function () {
-  var IS_ADMIN = function () { return SCS.role === 'admin'; };
-  LANG = SCS.lang === 'bn' ? 'bn' : 'en';
-  Object.assign(DICT, {
-    'New Application': 'নতুন আবেদন', 'Reject': 'রিজেক্ট', 'Rejected': 'রিজেক্টেড', 'Undo reject': 'রিজেক্ট বাতিল',
-    'Reject reason (optional)': 'রিজেক্টের কারণ (ঐচ্ছিক)', 'Reason': 'কারণ', 'You can apply only for yourself': 'শুধু নিজের জন্য আবেদন করা যায়',
-    'Your account is not linked as an employee yet. Ask the admin to approve your account (Employee ID is set automatically).': 'আপনার অ্যাকাউন্ট এখনো কর্মী হিসেবে যুক্ত হয়নি। অ্যাডমিনকে অ্যাকাউন্ট অনুমোদন দিতে বলুন (Employee ID নিজে থেকে তৈরি হবে)।',
-    'Logo, admin PIN and notifications are managed in SCS Management → Admin Console.': 'লোগো, অ্যাডমিন পিন ও নোটিফিকেশন SCS Management → Admin Console থেকে নিয়ন্ত্রণ হয়।',
-    'Delete? This cannot be undone.': 'ডিলিট করবেন? এটা আর ফেরানো যাবে না।', 'Live': 'লাইভ', 'My applications': 'আমার আবেদন'
-  });
-  RX.push([/^Rejected \((\d+)\)$/, 'রিজেক্টেড ($1)']);
-
-  /* ---- status: Pending / Approved / Rejected ---- */
-  stBadge = function (a) { var c = a.status === 'Approved' ? '#059669' : a.status === 'Rejected' ? '#e11d48' : '#f59e0b'; return '<span class="chip" style="background:' + c + '">' + h(a.status) + '</span>'; };
-  segHtml = function (fn, cur) {
-    var A = state.applications, c = { All: A.length, Pending: 0, Approved: 0, Rejected: 0 };
-    A.forEach(function (a) { if (c[a.status] != null) c[a.status]++; });
-    return ['All', 'Pending', 'Approved', 'Rejected'].filter(function (k) { return k !== 'Rejected' || c.Rejected || cur === 'Rejected'; })
-      .map(function (k) { return '<button class="' + (cur === k ? 'on' : '') + '" onclick="' + fn + '(\'' + k + '\')">' + k + ' (' + c[k] + ')</button>'; }).join('');
-  };
-  employeeSummary = function (emp) {
-    var apps = state.applications.filter(function (a) { return a.employeeId === emp.employeeId; }), taken = 0, pend = 0;
-    apps.forEach(function (a) { if (a.status === 'Approved') taken += Number(a.totalDays || 0); else if (a.status === 'Pending') pend += Number(a.totalDays || 0); });
-    var qv = Number(emp.acceptableLeaveDays || 12);
-    return { apps: apps, taken: taken, pending: pend, quota: qv, remaining: Math.max(0, qv - taken), extra: Math.max(0, taken - qv) };
-  };
-  var _ac8 = applicationCard;
-  applicationCard = function (app, mode) {
-    var html = _ac8(app, mode), id = h(app.applicationId);
-    if (mode === 'admin') {
-      var extra = app.status === 'Rejected'
-        ? ' <button class="btn o" data-id="' + id + '" onclick="undoReject(this.dataset.id)">Undo reject</button>'
-        : app.status === 'Pending' ? ' <button class="btn r" style="background:#be123c" data-id="' + id + '" onclick="rejectApplication(this.dataset.id)">Reject</button>' : '';
-      html = html.replace('onclick="deleteApplication(this.dataset.id)">Delete</button>', 'onclick="deleteApplication(this.dataset.id)">Delete</button>' + extra);
-    }
-    if (app.status === 'Rejected' && app.rejectReason) html = html.slice(0, -6) + '<div style="color:#be123c;font-size:12px">Reason: ' + h(app.rejectReason) + '</div></div>';
-    return html;
-  };
-  window.rejectApplication = function (id) {
-    var a = state.applications.find(function (x) { return x.applicationId === id; }); if (!a) return;
-    var reason = prompt(T('Reject reason (optional)'), ''); if (reason === null) return;
-    a.status = 'Rejected'; a.approvedBy = ''; a.rejectReason = reason; renderAll();
-    callServer('rejectApplication', [id, reason]).then(function (r) { if (r && r.ok) updateStateFromServer(r); else { showToast((r && r.error) || 'Failed'); loadData(); } }).catch(function () { loadData(); });
-  };
-  window.undoReject = function (id) {
-    var a = state.applications.find(function (x) { return x.applicationId === id; }); if (a) { a.status = 'Pending'; a.rejectReason = ''; renderAll(); }
-    callServer('unapproveApplication', [id, '']).then(function (r) { if (r && r.ok) updateStateFromServer(r); else { showToast((r && r.error) || 'Failed'); loadData(); } }).catch(function () { loadData(); });
-  };
-
-  /* ---- admin PIN: once the Admin panel is unlocked, no PIN for every click (delete asks to confirm) ---- */
-  var _opm8 = openPinModal;
-  openPinModal = function (title) {
-    if (state.approverUnlocked && SCS.adminUnlocked) {
-      if (/Delete/i.test(title || '') && !confirm(T('Delete? This cannot be undone.'))) return Promise.resolve('');
-      return Promise.resolve(SCS.adminPin || '');
-    }
-    return _opm8(title);
-  };
-
-  /* ---- New Application: a user applies only for himself; Admin can pick anyone ---- */
-  function myEmp() { return SCS.me ? state.employees.find(function (e) { return e.userId === SCS.me.id; }) || null : null; }
-  var _rse8 = renderSelectedEmployee;
-  renderSelectedEmployee = function () {
-    var mine = myEmp();
-    if (!IS_ADMIN()) state.selectedEmployeeId = mine ? mine.employeeId : '';
-    else if (!state.selectedEmployeeId || !currentEmployee()) state.selectedEmployeeId = mine ? mine.employeeId : (state.employees[0] ? state.employees[0].employeeId : '');
-    _rse8();
-    if (!state.selectedEmployeeId && state.employees.length >= 0 && !IS_ADMIN()) {
-      document.getElementById('selectedMeta').innerHTML = '<div style="color:#be123c;font-weight:700;max-width:420px;margin:0 auto">' + T('Your account is not linked as an employee yet. Ask the admin to approve your account (Employee ID is set automatically).') + '</div>';
-    }
-    var av = document.getElementById('selectedAvatar'); if (av) av.style.cursor = IS_ADMIN() ? 'pointer' : 'default';
-  };
-  var _oep8 = openEmployeePicker;
-  openEmployeePicker = function () { if (!IS_ADMIN()) { showToast(T('You can apply only for yourself')); return; } _oep8(); };
-
-  /* ---- New Application: নতুন সুন্দর লেআউট (হেডার কার্ড + ছুটির ব্যালান্স + আমার আবেদন) ---- */
-  var css = document.createElement('style');
-  css.textContent =
-    '#formView{max-width:980px!important;padding:0!important;overflow:hidden;border-radius:22px!important;border:0!important;box-shadow:0 12px 34px rgba(15,23,42,.09)!important}' +
-    '.lv-hero{display:flex;align-items:center;gap:18px;padding:20px 22px;color:#fff;background:linear-gradient(120deg,#e5007d 0%,#9c27b0 55%,#0891b2 100%);position:relative;overflow:hidden}' +
-    '.lv-hero:after{content:"";position:absolute;right:-60px;top:-80px;width:230px;height:230px;border-radius:50%;background:rgba(255,255,255,.12)}' +
-    '.lv-hero .avatar-lg{margin:0;width:86px;height:86px;border-color:#fff;background:rgba(255,255,255,.22);color:#fff;font-size:34px;flex:none;box-shadow:0 8px 20px rgba(0,0,0,.18)}' +
-    '.lv-tt{font-size:22px;font-weight:800;line-height:1.2}.lv-sub{font-size:12px;opacity:.9;margin:2px 0 8px}' +
-    '#selectedMeta{text-align:left!important;font-size:12.5px!important;margin:0!important;line-height:1.5}#selectedMeta b{font-size:15px}' +
-    '.lv-bal{padding:14px 20px 0}.lv-bal .st4 div{background:var(--card);padding:9px 2px}' +
-    '.lv-form{padding:16px 20px 18px}.lv-form .field,.lv-form .area{border-radius:14px;background:var(--bg)}' +
-    '.lv-form .btn{padding:11px 22px;font-size:14px;border-radius:14px}.lv-form .btn.gn{box-shadow:0 8px 18px rgba(5,150,105,.25)}' +
-    '.lv-mine{padding:0 20px 20px}.lv-mine>b{font-size:13px;color:var(--mu);text-transform:uppercase;letter-spacing:.04em}' +
-    '.lv-mi{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 12px;border:1px solid var(--bd);border-radius:14px;margin-top:8px;font-size:13px;background:var(--card)}' +
-    '.lv-mi .tm{font-size:11.5px}@media(max-width:640px){.lv-hero{padding:16px;gap:12px}.lv-hero .avatar-lg{width:62px;height:62px;font-size:24px}.lv-tt{font-size:18px}}';
-  document.head.appendChild(css);
-  (function () {
-    var fv = document.getElementById('formView'), p = fv.querySelector('p.center'), av = document.getElementById('selectedAvatar'),
-        meta = document.getElementById('selectedMeta'), form = fv.querySelector('form');
-    var hero = document.createElement('div'); hero.className = 'lv-hero';
-    hero.innerHTML = '<div class="lv-hl"></div><div style="position:relative;z-index:1;min-width:0"><div class="lv-tt">New Application</div><div class="lv-sub" id="lvSub"></div><div id="lvMeta"></div></div>';
-    hero.querySelector('.lv-hl').appendChild(av); hero.querySelector('#lvMeta').appendChild(meta);
-    fv.insertBefore(hero, fv.firstChild); if (p) p.remove();
-    var bal = document.createElement('div'); bal.id = 'lvBal'; bal.className = 'lv-bal'; fv.insertBefore(bal, form);
-    form.classList.add('lv-form');
-    var mine = document.createElement('div'); mine.id = 'lvMine'; mine.className = 'lv-mine'; fv.appendChild(mine);
-  })();
-  function paintMine() {
-    var e = currentEmployee(), bal = document.getElementById('lvBal'), mine = document.getElementById('lvMine');
-    document.getElementById('lvSub').textContent = IS_ADMIN() ? T('Tap the photo to apply for another employee') : T('Apply for leave — your admin gets a notification instantly');
-    if (!e) { bal.innerHTML = ''; mine.innerHTML = ''; return; }
-    var s = employeeSummary(e);
-    bal.innerHTML = '<div class="st4"><div><b>' + s.quota + '</b>Allocated</div><div class="g"><b>' + s.taken + '</b>Taken</div><div class="b"><b>' + s.remaining + '</b>Remaining</div><div><b>' + s.pending + '</b>Pending Days</div><div class="' + (s.extra ? 'r' : '') + '"><b>' + (s.extra ? '+' + s.extra : 0) + '</b>Extra</div></div>';
-    var my = s.apps.slice().reverse().slice(0, 5);
-    mine.innerHTML = my.length ? '<b>' + T(e.userId === (SCS.me && SCS.me.id) ? 'My applications' : 'Applications') + '</b>' + my.map(function (a) {
-      return '<div class="lv-mi"><div><b>' + fmtDateS(a.fromDate) + ' → ' + fmtDateS(a.toDate) + '</b><div class="tm">' + h(a.applicationId) + ' · ' + h(a.totalDays) + ' day(s) · ' + h(a.leaveType) +
-        (a.status === 'Rejected' && a.rejectReason ? ' · ' + h(a.rejectReason) : '') + (a.status === 'Approved' && a.approvedBy ? ' · ' + h(a.approvedBy) : '') + '</div></div>' + stBadge(a) + '</div>';
-    }).join('') : '';
-  }
-  Object.assign(DICT, { 'Tap the photo to apply for another employee': 'অন্য কর্মীর জন্য আবেদন করতে ছবিতে চাপুন', 'Apply for leave — your admin gets a notification instantly': 'ছুটির আবেদন করুন — অ্যাডমিন সাথে সাথে নোটিফিকেশন পাবেন', 'Applications': 'আবেদন' });
-  var _rse8b = renderSelectedEmployee;
-  renderSelectedEmployee = function () { _rse8b(); paintMine(); };
-
-  /* ---- settings tab: logo / PIN / email are now in Admin Console ---- */
-  var _rgc8 = renderGlobalConfig;
-  renderGlobalConfig = function () {
-    _rgc8();
-    ['logoPrev', 'nmail', 'pOld'].forEach(function (id) { var el = document.getElementById(id); var box = el && el.closest('#managerGlobal > div'); if (box) box.remove(); });
-    var G = document.getElementById('managerGlobal');
-    if (G && !G.querySelector('.scs-note')) G.insertAdjacentHTML('beforeend', '<div class="tm scs-note" style="margin-top:14px">' + T('Logo, admin PIN and notifications are managed in SCS Management → Admin Console.') + '</div>');
-  };
-
-  /* ---- browser pop-ups: SCS push notifications already do this ---- */
-  sysNotify = function () {};
-
-  /* ---- start: no PIN login — the SCS account is the login ---- */
-  SCS.ready.then(function () {
-    state.logo = SCS.logo || '';
-    document.getElementById('navAdmin').style.display = IS_ADMIN() ? '' : 'none';
-    applyLang();
-    renderAll();
-    loadData();
-    // Realtime: অন্য কেউ আবেদন/অ্যাপ্রুভ করলে সাথে সাথে আপডেট (পোলিং ছাড়া)
-    var t = null;
-    function kick() { clearTimeout(t); t = setTimeout(function () { pollNew(); }, 400); }
-    try {
-      SCS.sb.channel('scs-leave-live')
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_applications' }, kick)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_employees' }, kick)
-        .on('postgres_changes', { event: '*', schema: 'public', table: 'leave_settings' }, kick)
-        .subscribe();
-    } catch (e) {}
-  });
-})();
-    </script>
-    <script>SCS.bootApp('leave', [], { slot: '.hbtns' });</script>
-  </body>
+  <!-- ============ SCS Management: অ্যাপ-ভিত্তিক সমন্বয় ============ -->
+<script src="adapter.js?v=202612021534"></script></body>
 </html>
