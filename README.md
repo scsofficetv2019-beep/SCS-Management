@@ -1,6 +1,6 @@
-# SCS Management — Supabase + Netlify
+# SCS Management — Supabase + (Netlify বা GitHub Pages)
 
-এক অ্যাকাউন্টে সব SCS অ্যাপ। ডাটাবেস ও লগইন **Supabase**-এ, হোস্টিং **Netlify**-তে।
+এক অ্যাকাউন্টে সব SCS অ্যাপ। ডাটাবেস, লগইন, রিয়েল-টাইম আর সার্ভারের কাজ **Supabase**-এ। ওয়েবসাইট শুধু সাধারণ ফাইল, তাই **Netlify** বা **GitHub Pages** যেকোনো জায়গায় রাখা যায়। পুরো সেটআপ: **DEPLOY.md**।
 
 ```
 SCS Management (index.html)        ← লগইন / অ্যাকাউন্ট খোলা / অ্যাপের তালিকা / সাম্প্রতিক অ্যাক্টিভিটি
@@ -12,7 +12,8 @@ SCS Management (index.html)        ← লগইন / অ্যাকাউন�
 ├── apps/attendance/                ← SCS Employee Attendance
 ├── apps/chemical-order/            ← SCS Chemical Order
 ├── apps/leave/                     ← SCS Leave Application (ছুটির আবেদন ও অনুমোদন)
-├── netlify/lib/server-config.mjs   ← SMS ও Gmail (SMTP) সেটিং — ডিপ্লয়ের আগেই এখানে বসান
+├── supabase/functions/scs-api/     ← সার্ভারের সব কাজ (SMS/ইমেইল কোড, পুশ, কাস্টমার SMS) — Supabase Edge Function
+├── .github/workflows/              ← GitHub Pages এ নিজে থেকে ডিপ্লয়
 ├── assets/                         ← শেয়ার্ড কোড, লোগো (config.js এ Supabase কী)
 ├── sw.js, manifest.webmanifest     ← পুশ নোটিফিকেশন ও ফোনে "অ্যাপ" হিসেবে ইনস্টল
 ├── netlify/functions/

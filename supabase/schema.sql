@@ -40,9 +40,8 @@ insert into public.apps (key, name, name_bn, description, path, icon, color, sor
   ('monthly-report', 'SCS Monthly Report',      'এসসিএস মান্থলি রিপোর্ট',   'Monthly sales, store, transport, salary & loan reports', '/apps/monthly-report/', '📊', '#7c3aed', 1),
   ('attendance',     'SCS Employee Attendance', 'এসসিএস এমপ্লয়ি অ্যাটেন্ডেন্স', 'GPS clock-in, leave record & monthly attendance',     '/apps/attendance/',     '🕘', '#e91e63', 2),
   ('chemical-order', 'SCS Chemical Order',      'এসসিএস কেমিক্যাল অর্ডার',  'Orders, bill & challan, SMS, products & sellers',      '/apps/chemical-order/', '🧪', '#db2777', 3)
-on conflict (key) do update set
-  name = excluded.name, name_bn = excluded.name_bn, description = excluded.description,
-  path = excluded.path, icon = excluded.icon, color = excluded.color, sort_order = excluded.sort_order;
+-- v20: আগে থেকে থাকলে কিছুই বদলায় না — Admin Console এ দেওয়া নাম, ক্রম, আইকন, রং যেমন আছে থাকে
+on conflict (key) do nothing;
 
 create table if not exists public.profiles (
   id             uuid primary key references auth.users(id) on delete cascade,
@@ -1052,7 +1051,7 @@ end $$;
 
 -- ডাটাবেস কোন ভার্সনে আছে (Admin Console মিলিয়ে দেখে)
 create or replace function public.scs_schema_version() returns int
-language sql immutable as $$ select 4; $$;
+language sql immutable as $$ select 14; $$;
 
 -- =====================================================================
 --  11. v4: SCS Leave Application, নোটিফিকেশন নিয়ম (কাস্টমাইজ করা যায়),
@@ -1105,6 +1104,11 @@ begin
   if current_setting('scs.restoring', true) = '1' then return coalesce(new, old); end if;
   if tg_op in ('UPDATE','DELETE') then v_old := to_jsonb(old); end if;
   if tg_op in ('INSERT','UPDATE') then v_new := to_jsonb(new); end if;
+  -- v31: ব্যাকআপের চলতি অবস্থা (বড় ডাটা) লগে লেখা হয় না
+  if tg_table_name = 'sys_settings' then
+    v_ref := coalesce(v_new ->> 'key', v_old ->> 'key');
+    if v_ref like 'bkjob:%' or (v_ref like 'bk:%' and v_uid is null) then return coalesce(new, old); end if;
+  end if;
   if tg_op = 'UPDATE' then
     select array_agg(k order by k) into v_changed from (
       select n.key as k from jsonb_each(v_new) n
@@ -1132,8 +1136,18 @@ begin
 end $$;
 
 -- আগের লগে যদি কোনো পিন/পাসওয়ার্ড থেকে থাকে সেটাও লুকানো (একবার, বারবার Run করলেও সমস্যা নেই)
-update public.audit_log set old_data = public.scs_mask_secrets(old_data), new_data = public.scs_mask_secrets(new_data)
- where coalesce(old_data::text, '') || coalesce(new_data::text, '') ~* '(pin|password|passwd|secret|token|api_?key|"data:)';
+--  v29.1: লগ বড় হয়ে গেলে এই লাইনটা প্রতিবার Run এ পুরো লগ ঘেঁটে আবার লিখত (অনেকক্ষণ ঘুরত, সাইটও আটকে যেত)।
+--  এখন শুধু ছোট লগে, আর একবারই চলে।
+do $$
+begin
+  if not exists (select 1 from public.sys_settings where key = 'audit_masked') then
+    if (select count(*) from (select 1 from public.audit_log limit 5001) t) <= 5000 then
+      update public.audit_log set old_data = public.scs_mask_secrets(old_data), new_data = public.scs_mask_secrets(new_data)
+       where coalesce(old_data::text, '') || coalesce(new_data::text, '') ~* '(pin|password|passwd|secret|token|api_?key|"data:)';
+    end if;
+    insert into public.sys_settings (key, value) values ('audit_masked', 'true'::jsonb) on conflict (key) do nothing;
+  end if;
+end $$;
 
 -- ---------- Activity Log কে কী দেখবে (Admin Console > Notifications & Log থেকে বদলানো যায়) ----------
 -- Super Admin ও অ্যাপের Admin সব দেখে; সাধারণ ইউজার লুকানো তালিকার বাইরেরগুলো দেখে
@@ -1667,9 +1681,2522 @@ begin
 end $$;
 revoke execute on function public.leave_import(jsonb) from public, anon;
 
+-- =====================================================================
+--  12. v5: যেকোনো হোস্টে চলা (Netlify / GitHub Pages) + সব অ্যাপ রিয়েল-টাইম
+-- =====================================================================
+
+-- সব অ্যাপের টেবিল Realtime এ — কেউ কিছু বদলালে সবার স্ক্রিনে সাথে সাথে আসে
+do $$
+declare t text;
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime') then
+    foreach t in array array['chem_orders','chem_products','chem_sellers','chem_settings',
+                             'att_records','att_employees','att_settings','att_monthly_summary',
+                             'mr_month_data','mr_settings','profiles','app_access',
+                             'leave_applications','leave_employees','leave_settings'] loop
+      if exists (select 1 from pg_tables where schemaname = 'public' and tablename = t)
+         and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t) then
+        execute format('alter publication supabase_realtime add table public.%I', t);
+      end if;
+    end loop;
+  end if;
+end $$;
+
+-- পুশ নোটিফিকেশন পাঠানো: Supabase Edge Function "scs-api" (না থাকলে Netlify function)
+-- ঠিকানা দুটো Super Admin সাইট খুললেই নিজে থেকে সেভ হয় (sys_settings: api, site)
+create or replace function public.scs_push_kick() returns void
+language plpgsql security definer set search_path = public, extensions as $$
+declare api jsonb; u text; k text; h jsonb;
+begin
+  select value into k from public.sys_secrets where key = 'cron_key';
+  select value into api from public.sys_settings where key = 'api';
+  if coalesce(api ->> 'url', '') <> '' then
+    h := jsonb_build_object('Content-Type', 'application/json', 'apikey', coalesce(api ->> 'anon', ''));
+    if coalesce(api ->> 'anon', '') like 'eyJ%' then h := h || jsonb_build_object('Authorization', 'Bearer ' || (api ->> 'anon')); end if;
+    perform net.http_post(url := (api ->> 'url') || '?fn=push', body := jsonb_build_object('dispatch', true, 'cronKey', coalesce(k, '')),
+                          headers := h, timeout_milliseconds := 20000);
+    return;
+  end if;
+  select value ->> 'url' into u from public.sys_settings where key = 'site';
+  if coalesce(u, '') = '' then return; end if;
+  perform net.http_post(url := rtrim(u, '/') || '/.netlify/functions/push',
+                        body := jsonb_build_object('dispatch', true, 'cronKey', coalesce(k, '')),
+                        headers := '{"Content-Type": "application/json"}'::jsonb, timeout_milliseconds := 20000);
+exception when others then
+  null;
+end $$;
+revoke execute on function public.scs_push_kick() from public, anon, authenticated;
+
+-- =====================================================================
+--  13. v6: Apps Script কম্প্যাটিবিলিটি ইঞ্জিন
+--  প্রতিটা অ্যাপের আসল Code.gs ব্রাউজারে চলে; Google Sheet / Properties / Drive এর জায়গায় এই টেবিলগুলো।
+--  app_key = অ্যাপ (যেমন 'chemical-order'), প্রতিটা অ্যাপের ডাটা শুধু সেই অ্যাপের ইউজাররা দেখে।
+-- =====================================================================
+
+-- অ্যাপের "Google Sheet" এর প্রতিটা ট্যাব (data = 2D অ্যারে, তারিখ {"$d": "..."} আকারে)
+create table if not exists public.gas_sheets (
+  app_key    text not null,
+  name       text not null,
+  idx        int  not null default 0,
+  data       jsonb not null default '[]'::jsonb,
+  meta       jsonb not null default '{}'::jsonb,
+  version    bigint not null default 1,
+  updated_at timestamptz not null default now(),
+  updated_by uuid,
+  primary key (app_key, name)
+);
+-- PropertiesService (scope: script = সবার, user:<id> = একজনের)
+create table if not exists public.gas_props (
+  app_key    text not null,
+  scope      text not null default 'script',
+  key        text not null,
+  value      text,
+  updated_at timestamptz not null default now(),
+  updated_by uuid,
+  primary key (app_key, scope, key)
+);
+-- DriveApp: ফাইল ও ফোল্ডার (ফাইলের আসল ডাটা Storage bucket "scs-files" এ gas/<app>/<id>)
+create table if not exists public.gas_files (
+  id          text primary key,
+  app_key     text not null,
+  name        text not null default '',
+  mime        text not null default 'application/octet-stream',
+  is_folder   boolean not null default false,
+  parent_id   text,
+  path        text,
+  size        bigint not null default 0,
+  description text not null default '',
+  trashed     boolean not null default false,
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now(),
+  created_by  uuid
+);
+create index if not exists gas_files_parent on public.gas_files (app_key, parent_id, name);
+-- কোন অ্যাপের কোন শিট কখন বদলেছে (রিয়েল-টাইম সংকেত — ছোট, তাই দ্রুত)
+create table if not exists public.gas_versions (
+  app_key    text not null,
+  name       text not null,
+  version    bigint not null default 1,
+  updated_at timestamptz not null default now(),
+  updated_by uuid,
+  primary key (app_key, name)
+);
+-- LockService.getScriptLock() — একই অ্যাপে একসাথে দুজনের লেখা এক এক করে হয়
+create table if not exists public.gas_locks (
+  app_key  text primary key,
+  holder   text,
+  until_at timestamptz not null default now()
+);
+-- অন্য অ্যাপের শিট খোলা (SpreadsheetApp.openById): পুরনো Google Sheet ID -> কোন অ্যাপ
+create table if not exists public.gas_aliases (
+  sheet_id text primary key,
+  app_key  text not null,
+  note     text not null default ''
+);
+
+-- অ্যাপ-থেকে-অ্যাপ লিংক: from_app এর ইউজাররা to_app এর শিট পড়তে পারে (can_write = লিখতেও)
+-- যেমন Report পড়ে Chemical Order এর অর্ডার, Attendance লেখে Report এ হাজিরার মাসিক সামারি
+create table if not exists public.gas_links (
+  from_app  text not null,
+  to_app    text not null,
+  can_write boolean not null default false,
+  note      text not null default '',
+  primary key (from_app, to_app)
+);
+insert into public.gas_links (from_app, to_app, can_write, note) values
+  ('monthly-report', 'chemical-order', false, 'Report reads the SCS Order sheet'),
+  ('monthly-report', 'attendance',     false, 'Report reads attendance data'),
+  ('attendance',     'monthly-report', true,  'Attendance writes the monthly summary (Employee Attendance tab)')
+on conflict (from_app, to_app) do nothing;
+alter table public.gas_links enable row level security;
+drop policy if exists scs_gl_read on public.gas_links;
+drop policy if exists scs_gl_write on public.gas_links;
+create policy scs_gl_read  on public.gas_links for select to authenticated using (true);
+create policy scs_gl_write on public.gas_links for all to authenticated using (public.is_super_admin()) with check (public.is_super_admin());
+
+/** ইঞ্জিনের অ্যাপে অনুমতি: নিজের অ্যাপ, অথবা লিংক থাকা অ্যাপ থেকে (p_write = লেখার অনুমতি লাগবে কি না) */
+create or replace function public.gas_can(p_app text, p_write boolean default false, p_via text default null)
+returns boolean language sql stable security definer set search_path = public as $$
+  select public.has_app(p_app) or exists (
+    select 1 from public.gas_links l
+    where l.to_app = p_app and (p_via is null or l.from_app = p_via) and (not p_write or l.can_write) and public.has_app(l.from_app));
+$$;
+
+alter table public.gas_sheets   enable row level security;
+alter table public.gas_props    enable row level security;
+alter table public.gas_files    enable row level security;
+alter table public.gas_versions enable row level security;
+alter table public.gas_locks    enable row level security;
+alter table public.gas_aliases  enable row level security;
+drop policy if exists scs_gs_read on public.gas_sheets;
+drop policy if exists scs_gp_read on public.gas_props;
+drop policy if exists scs_gf_all on public.gas_files;
+drop policy if exists scs_gv_read on public.gas_versions;
+drop policy if exists scs_ga_read on public.gas_aliases;
+drop policy if exists scs_ga_write on public.gas_aliases;
+-- পড়া: অ্যাপের ইউজার। লেখা: শুধু gas_commit() দিয়ে (যাচাই + Activity Log সহ)
+create policy scs_gs_read on public.gas_sheets   for select to authenticated using (public.gas_can(app_key));
+create policy scs_gp_read on public.gas_props    for select to authenticated using (public.has_app(app_key) and (scope = 'script' or scope = 'user:' || auth.uid()::text));
+create policy scs_gf_all  on public.gas_files    for all    to authenticated using (public.has_app(app_key)) with check (public.has_app(app_key));
+create policy scs_gv_read on public.gas_versions for select to authenticated using (public.gas_can(app_key));
+create policy scs_ga_read on public.gas_aliases  for select to authenticated using (true);
+create policy scs_ga_write on public.gas_aliases for all    to authenticated using (public.is_super_admin()) with check (public.is_super_admin());
+
+/**
+ * একটা কাজ শেষে সব পরিবর্তন একসাথে সেভ (হয় সব, নয় কিছুই না)
+ * p_sheets: [{name, base (আগের version, নতুন শিট হলে 0), data, meta, idx, deleted}]
+ * p_props:  [{scope, key, value (null = মুছে ফেলা)}]
+ * p_audit:  [{entity, ref, action, before, after, fields}]  (ব্রাউজার হিসাব করে পাঠায়)
+ * অন্য কেউ মাঝখানে একই শিট বদলালে 'SCS_CONFLICT' — তখন ব্রাউজার আবার নতুন ডাটা নিয়ে কাজটা চালায়
+ */
+drop function if exists public.gas_commit(text, jsonb, jsonb, jsonb);
+create or replace function public.gas_commit(p_app text, p_sheets jsonb, p_props jsonb, p_audit jsonb, p_via text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare s jsonb; p jsonb; a jsonb; cur bigint; out jsonb := '{}'::jsonb; v bigint;
+  v_uid uuid := auth.uid(); v_email text; v_name text;
+begin
+  if not public.has_app(p_app) then
+    -- অন্য অ্যাপ থেকে লেখা (লিংক): শুধু শিট, সেটিং নয়
+    if p_via is null or not public.gas_can(p_app, true, p_via) then raise exception 'No access to this app'; end if;
+    p_props := '[]'::jsonb;
+  end if;
+  for s in select * from jsonb_array_elements(coalesce(p_sheets, '[]'::jsonb)) loop
+    select version into cur from public.gas_sheets where app_key = p_app and name = s ->> 'name' for update;
+    if coalesce(cur, 0) <> coalesce((s ->> 'base')::bigint, 0) then
+      raise exception 'SCS_CONFLICT %', s ->> 'name';
+    end if;
+    if coalesce((s ->> 'deleted')::boolean, false) then
+      delete from public.gas_sheets where app_key = p_app and name = s ->> 'name';
+      v := coalesce(cur, 0) + 1;
+    elsif cur is null then
+      insert into public.gas_sheets (app_key, name, idx, data, meta, version, updated_by)
+      values (p_app, s ->> 'name', coalesce((s ->> 'idx')::int, 0), coalesce(s -> 'data', '[]'::jsonb), coalesce(s -> 'meta', '{}'::jsonb), 1, v_uid);
+      v := 1;
+    else
+      update public.gas_sheets set data = coalesce(s -> 'data', data), meta = coalesce(s -> 'meta', meta),
+        idx = coalesce((s ->> 'idx')::int, idx), version = version + 1, updated_at = now(), updated_by = v_uid
+      where app_key = p_app and name = s ->> 'name' returning version into v;
+    end if;
+    insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (p_app, s ->> 'name', v, now(), v_uid)
+    on conflict (app_key, name) do update set version = excluded.version, updated_at = now(), updated_by = v_uid;
+    out := out || jsonb_build_object(s ->> 'name', v);
+  end loop;
+  for p in select * from jsonb_array_elements(coalesce(p_props, '[]'::jsonb)) loop
+    if (p ->> 'scope') <> 'script' and (p ->> 'scope') <> 'user:' || v_uid::text then continue; end if;
+    if p -> 'value' is null or jsonb_typeof(p -> 'value') = 'null' then
+      delete from public.gas_props where app_key = p_app and scope = p ->> 'scope' and key = p ->> 'key';
+    else
+      insert into public.gas_props (app_key, scope, key, value, updated_at, updated_by) values (p_app, p ->> 'scope', p ->> 'key', p ->> 'value', now(), v_uid)
+      on conflict (app_key, scope, key) do update set value = excluded.value, updated_at = now(), updated_by = v_uid;
+    end if;
+  end loop;
+  if jsonb_array_length(coalesce(p_props, '[]'::jsonb)) > 0 then
+    insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (p_app, '#props', 1, now(), v_uid)
+    on conflict (app_key, name) do update set version = public.gas_versions.version + 1, updated_at = now(), updated_by = v_uid;
+  end if;
+  -- Activity Log (পিন/পাসওয়ার্ড scs_mask_secrets দিয়ে লুকানো)
+  if jsonb_array_length(coalesce(p_audit, '[]'::jsonb)) > 0 then
+    select email, coalesce(nullif(full_name, ''), email) into v_email, v_name from public.profiles where id = v_uid;
+    for a in select * from jsonb_array_elements(p_audit) limit 200 loop
+      insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, changed_fields, actor_id, actor_email, actor_name)
+      values (p_app, 'sheet:' || coalesce(a ->> 'sheet', ''), coalesce(a ->> 'entity', a ->> 'sheet'), left(coalesce(a ->> 'ref', ''), 200),
+              coalesce(a ->> 'action', 'Edit'), public.scs_mask_secrets(a -> 'before'), public.scs_mask_secrets(a -> 'after'),
+              case when jsonb_typeof(a -> 'fields') = 'array' then array(select jsonb_array_elements_text(a -> 'fields')) else null end,
+              v_uid, v_email, coalesce(v_name, 'System'));
+    end loop;
+  end if;
+  return out;
+end $$;
+revoke execute on function public.gas_commit(text, jsonb, jsonb, jsonb, text) from public, anon;
+
+-- LockService: অপেক্ষা করে লক নেওয়া (সর্বোচ্চ p_wait_ms), লক নিজে থেকে p_ttl_ms পরে ছেড়ে যায়
+create or replace function public.gas_lock(p_app text, p_holder text, p_wait_ms int default 10000, p_ttl_ms int default 30000)
+returns boolean language plpgsql security definer set search_path = public as $$
+declare t0 timestamptz := clock_timestamp(); ok boolean;
+begin
+  if not public.has_app(p_app) then raise exception 'No access to this app'; end if;
+  insert into public.gas_locks (app_key, holder, until_at) values (p_app, null, now() - interval '1 second') on conflict (app_key) do nothing;
+  loop
+    update public.gas_locks set holder = p_holder, until_at = clock_timestamp() + make_interval(secs => least(p_ttl_ms, 120000) / 1000.0)
+     where app_key = p_app and (until_at < clock_timestamp() or holder = p_holder)
+    returning true into ok;
+    if ok then return true; end if;
+    if clock_timestamp() - t0 > make_interval(secs => least(p_wait_ms, 25000) / 1000.0) then return false; end if;
+    perform pg_sleep(0.15);
+  end loop;
+end $$;
+create or replace function public.gas_unlock(p_app text, p_holder text) returns void
+language sql security definer set search_path = public as $$
+  update public.gas_locks set until_at = now() - interval '1 second' where app_key = p_app and holder = p_holder;
+$$;
+revoke execute on function public.gas_lock(text, text, int, int) from public, anon;
+revoke execute on function public.gas_unlock(text, text) from public, anon;
+
+-- রিয়েল-টাইম: শুধু ছোট version টেবিল (বড় শিট ডাটা নয়)
+do $$
+begin
+  if exists (select 1 from pg_publication where pubname = 'supabase_realtime')
+     and not exists (select 1 from pg_publication_tables where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = 'gas_versions') then
+    alter publication supabase_realtime add table public.gas_versions;
+  end if;
+end $$;
+
+-- ইঞ্জিনের ফাইল Storage এ: scs-files/gas/<app>/<id> — অ্যাপের ইউজার পড়তে/লিখতে পারে
+drop policy if exists scs_gas_files_read on storage.objects;
+drop policy if exists scs_gas_files_write on storage.objects;
+drop policy if exists scs_gas_files_update on storage.objects;
+drop policy if exists scs_gas_files_delete on storage.objects;
+create policy scs_gas_files_read on storage.objects for select to authenticated
+  using (bucket_id = 'scs-files' and (storage.foldername(name))[1] = 'gas' and public.has_app((storage.foldername(name))[2]));
+create policy scs_gas_files_write on storage.objects for insert to authenticated
+  with check (bucket_id = 'scs-files' and (storage.foldername(name))[1] = 'gas' and public.has_app((storage.foldername(name))[2]));
+create policy scs_gas_files_update on storage.objects for update to authenticated
+  using (bucket_id = 'scs-files' and (storage.foldername(name))[1] = 'gas' and public.has_app((storage.foldername(name))[2]));
+create policy scs_gas_files_delete on storage.objects for delete to authenticated
+  using (bucket_id = 'scs-files' and (storage.foldername(name))[1] = 'gas' and public.has_app((storage.foldername(name))[2]));
+
+-- ব্যাকআপে লক টেবিল যায় না
+create or replace function public.scs_backup_excluded() returns text[]
+language sql immutable as $$
+  select array['sys_secrets','chem_secrets','password_reset_codes','sms_codes','push_subscriptions','notifications','sys_backup_log','notif_sent','gas_locks'];
+$$;
+
+-- ইঞ্জিনের অ্যাপ থেকে নোটিফিকেশন (নিয়ম: notif_rules, যেমন 'chemical-order.new_order')
+create or replace function public.scs_app_notify(p_app text, p_event text, p_title text, p_body text, p_url text, p_target uuid default null)
+returns int language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_app(p_app) then raise exception 'No access to this app'; end if;
+  if split_part(p_event, '.', 1) <> p_app then p_event := p_app || '.' || p_event; end if;
+  return public.scs_notify_event(p_event, left(coalesce(p_title, ''), 200), left(coalesce(p_body, ''), 500), coalesce(nullif(p_url, ''), '/apps/' || p_app || '/'), p_target, auth.uid());
+end $$;
+revoke execute on function public.scs_app_notify(text, text, text, text, text, uuid) from public, anon;
+
+-- এমপ্লয়ি অটো-সিঙ্ক: অনুমোদিত এমপ্লয়ি অ্যাকাউন্টগুলো (কোনো অ্যাপে আলাদা করে কর্মী যোগ করতে হয় না)
+create or replace function public.scs_app_employees(p_app text)
+returns table (user_id uuid, employee_id text, full_name text, phone text, email text, photo_url text, designation text, department text, app_role text, created_at timestamptz)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.employee_id, coalesce(nullif(trim(p.full_name), ''), p.email), p.phone, p.email, p.photo_url, p.designation, p.department,
+         case when p.is_super_admin then 'admin' else (select a.role from public.app_access a where a.user_id = p.id and a.app_key = p_app) end,
+         p.created_at
+  from public.profiles p
+  where public.has_app(p_app) and p.status = 'active' and p.is_employee and p.employee_id is not null
+  order by p.created_at;
+$$;
+revoke execute on function public.scs_app_employees(text) from public, anon;
+
+-- শিটের একটা ঘরের লেখা (তারিখ হলে ঢাকা সময়ে yyyy-MM-dd, সময়ের জন্য p_time = true দিলে HH24:MI)
+create or replace function public.gas_cell_text(v jsonb, p_time boolean default false) returns text
+language sql immutable as $$
+  select case
+    when v is null or jsonb_typeof(v) = 'null' then ''
+    when jsonb_typeof(v) = 'object' and v ? '$d' then
+      to_char(((v ->> '$d')::timestamptz) at time zone 'Asia/Dhaka', case when p_time then 'HH24:MI' else 'YYYY-MM-DD' end)
+    else trim(v #>> '{}') end;
+$$;
+
+-- হাজিরার রিমাইন্ডার (v6): Attendance অ্যাপের শিট থেকে পড়ে (ইঞ্জিন)
+create or replace function public.scs_attendance_reminders() returns int
+language plpgsql security definer set search_path = public as $$
+declare d text; now_min int; wd int; v_in text; v_out text; in_min int; out_min int; hol text;
+  rin public.notif_rules; rout public.notif_rules; n int := 0; c int; recs jsonb; settings jsonb;
+begin
+  d := to_char(now() at time zone 'Asia/Dhaka', 'YYYY-MM-DD');
+  now_min := extract(hour from now() at time zone 'Asia/Dhaka')::int * 60 + extract(minute from now() at time zone 'Asia/Dhaka')::int;
+  wd := extract(dow from now() at time zone 'Asia/Dhaka')::int;
+  if wd = 5 then return 0; end if;
+  select data into settings from public.gas_sheets where app_key = 'attendance' and name = 'Settings';
+  select data into recs from public.gas_sheets where app_key = 'attendance' and name = 'Attendance';
+  select string_agg(case when lower(public.gas_cell_text(r -> 0)) = 'holidays' then public.gas_cell_text(r -> 1) end, ',') ,
+         max(case when public.gas_cell_text(r -> 0) = 'officeInTime' then public.gas_cell_text(r -> 1, true) end),
+         max(case when public.gas_cell_text(r -> 0) = 'officeOutTime' then public.gas_cell_text(r -> 1, true) end)
+    into hol, v_in, v_out
+  from jsonb_array_elements(coalesce(settings, '[]'::jsonb)) r;
+  if position(d in coalesce(hol, '')) > 0 then return 0; end if;
+  v_in := coalesce(nullif(v_in, ''), '09:00'); v_out := coalesce(nullif(v_out, ''), '17:00');
+  in_min := public.scs_time_min(v_in); out_min := public.scs_time_min(v_out);
+  select * into rin from public.notif_rules where event_key = 'attendance.clock_in_reminder';
+  select * into rout from public.notif_rules where event_key = 'attendance.clock_out_reminder';
+
+  -- আজকের হাজিরা: EmpID (কলাম ২), Date (৩), Type (৪)
+  create temp table if not exists scs_today_att (emp text, typ text) on commit drop;
+  delete from scs_today_att;
+  insert into scs_today_att
+  select lower(public.gas_cell_text(r -> 1)), public.gas_cell_text(r -> 3)
+  from jsonb_array_elements(coalesce(recs, '[]'::jsonb)) r
+  where public.gas_cell_text(r -> 2) = d;
+
+  if in_min is not null and coalesce(rin.enabled, true) then
+    in_min := in_min + coalesce(nullif(rin.options ->> 'offset', '')::int, 0);
+    if now_min >= in_min and now_min < in_min + 20 and not exists (select 1 from public.notif_sent where k = 'in:' || d) then
+      insert into public.notif_sent (k) values ('in:' || d) on conflict do nothing;
+      insert into public.notifications (user_id, app_key, title, body, url)
+      select p.id, 'attendance', 'Time to Clock IN ⏰ / ক্লক ইন করুন',
+             'Office starts at ' || v_in || '. Please give your attendance now. / অফিস শুরু ' || v_in || '। এখনই হাজিরা দিন।', '/apps/attendance/'
+      from public.profiles p
+      where p.status = 'active' and p.is_employee and p.employee_id is not null
+        and (p.is_super_admin or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = 'attendance'))
+        and not exists (select 1 from scs_today_att t where t.emp = lower(p.employee_id) and t.typ ilike 'clock in%')
+        and not public.scs_on_leave(p.employee_id, d);
+      get diagnostics c = row_count; n := n + c;
+    end if;
+  end if;
+  if out_min is not null and coalesce(rout.enabled, true) then
+    out_min := out_min + coalesce(nullif(rout.options ->> 'offset', '')::int, 0);
+    if now_min >= out_min and now_min < out_min + 20 and not exists (select 1 from public.notif_sent where k = 'out:' || d) then
+      insert into public.notif_sent (k) values ('out:' || d) on conflict do nothing;
+      insert into public.notifications (user_id, app_key, title, body, url)
+      select p.id, 'attendance', 'Time to Clock OUT 🏁 / ক্লক আউট করুন',
+             'Office ends at ' || v_out || '. Do not forget to Clock OUT. / অফিস শেষ ' || v_out || '। ক্লক আউট দিতে ভুলবেন না।', '/apps/attendance/'
+      from public.profiles p
+      where p.status = 'active' and p.is_employee and p.employee_id is not null
+        and (p.is_super_admin or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = 'attendance'))
+        and exists (select 1 from scs_today_att t where t.emp = lower(p.employee_id) and t.typ ilike 'clock in%')
+        and not exists (select 1 from scs_today_att t where t.emp = lower(p.employee_id) and t.typ ilike 'clock out%');
+      get diagnostics c = row_count; n := n + c;
+    end if;
+  end if;
+  delete from public.notif_sent where at < now() - interval '10 days';
+  if n > 0 then perform public.scs_push_kick(); end if;
+  return n;
+end $$;
+revoke execute on function public.scs_attendance_reminders() from public, anon;
+
+-- নতুন নোটিফিকেশন নিয়ম (ইঞ্জিনের অ্যাপগুলোর জন্য) — Admin Console > Notifications & Log থেকে বদলানো যায়
+insert into public.notif_rules (event_key, app_key, label, label_bn, enabled, audience, options, sort_order) values
+  ('attendance.clock_in', 'attendance', 'Someone clocked in / out (to app admins)', 'কেউ হাজিরা দিয়েছে (অ্যাপের Admin কে)', false, 'app_admins', '{}', 32)
+on conflict (event_key) do update set app_key = excluded.app_key, label = excluded.label, label_bn = excluded.label_bn, sort_order = excluded.sort_order;
+
 -- বর্তমান অনুমোদিত এমপ্লয়িদের Leave অ্যাপে যোগ করা
 update public.profiles set is_employee = is_employee where status = 'active';
 
+-- =====================================================================
+--  14. ডাটা একবারই থাকে (v8)
+--  প্রতিটা অ্যাপের ডাটা gas_sheets এ একবারই থাকে; সম্পর্কিত অ্যাপ অনুমতি নিয়ে সরাসরি সেটাই পড়ে (gas_links):
+--    Report      -> Chemical Order এর "SCS Order"   (শুধু পড়ে)
+--    Report      -> Attendance                        (শুধু পড়ে)
+--    Attendance  -> Report এর "Employee Attendance"   (মাসিক সামারি লেখে)
+--  v7 এর কপি-ট্রিগার সরানো হলো (একই ডাটা দুবার রাখার দরকার নেই)। chem_orders, att_* ইত্যাদি পুরনো টেবিল আর ব্যবহার হয় না।
+-- =====================================================================
+drop trigger if exists scs_gas_mirror on public.gas_sheets;
+drop function if exists public.scs_gas_mirror_trg();
+drop function if exists public.scs_mirror_orders(jsonb);
+drop function if exists public.scs_mirror_att_records(jsonb);
+drop function if exists public.scs_mirror_att_employees(jsonb);
+drop function if exists public.scs_mirror_att_summary(jsonb);
+drop function if exists public.gas_header_map(jsonb, text);
+
+-- Leave অ্যাপ (v8 থেকে ইঞ্জিনে): আজ কেউ অনুমোদিত ছুটিতে আছে কি না ("Leave Applications" শিট; পুরনো টেবিলও দেখে)
+create or replace function public.scs_on_leave(p_emp text, p_day text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from public.gas_sheets s, jsonb_array_elements(s.data) r
+    where s.app_key = 'leave' and s.name = 'Leave Applications' and jsonb_typeof(r) = 'array'
+      and lower(public.gas_cell_text(r -> 2)) = lower(p_emp)
+      and public.gas_cell_text(r -> 12) = 'Approved'
+      and public.gas_cell_text(r -> 6) <= p_day and public.gas_cell_text(r -> 7) >= p_day
+  ) or exists (
+    select 1 from public.leave_applications l
+    where l.emp_id = p_emp and l.status = 'Approved' and l.from_date <= p_day and l.to_date >= p_day
+  );
+$$;
+revoke execute on function public.scs_on_leave(text, text) from public, anon;
+-- =====================================================================
+--  15. ধাপ ২ এর অ্যাপ (v9): SCS Daily Expense (ইঞ্জিনে)
+-- =====================================================================
+insert into public.apps (key, name, name_bn, description, path, icon, color, sort_order) values
+  ('daily-expense', 'SCS Daily Expense', 'এসসিএস ডেইলি এক্সপেন্স', 'Daily expense vouchers, approval, print & backup', '/apps/daily-expense/', '💸', '#ea580c', 5)
+on conflict (key) do nothing;
+insert into public.app_pins (app_key) select key from public.apps on conflict (app_key) do nothing;
+insert into public.notif_rules (event_key, app_key, label, label_bn, enabled, audience, options, sort_order) values
+  ('daily-expense.submitted', 'daily-expense', 'Expense voucher submitted (to app admins)', 'খরচের ভাউচার সাবমিট (অ্যাপের Admin কে)', true, 'app_admins', '{}', 40),
+  ('daily-expense.decision',  'daily-expense', 'Voucher approved / sent back (to employee)', 'ভাউচার অ্যাপ্রুভ / ফেরত (কর্মীকে)',       true, 'person',     '{}', 41)
+on conflict (event_key) do update set app_key = excluded.app_key, label = excluded.label, label_bn = excluded.label_bn, sort_order = excluded.sort_order;
+
+-- ধাপ ২ (v10): Requisition, Worker Attendance & Wage, Collection (ইঞ্জিনে)
+insert into public.apps (key, name, name_bn, description, path, icon, color, sort_order) values
+  ('requisition',       'SCS Requisition',               'এসসিএস রিকুইজিশন',            'Material requisition, challan PDF, delivery & backup', '/apps/requisition/',       '📋', '#0d9488', 6),
+  ('worker-attendance', 'SCS Worker Attendance & Wage',  'এসসিএস লেবার হাজিরা ও মজুরি', 'Labour attendance, wage, payments & dues',             '/apps/worker-attendance/', '👷', '#ca8a04', 7),
+  ('collection',        'SCS Collection',                'এসসিএস কালেকশন',              'Bills, collections, money movement & accounts',        '/apps/collection/',        '💰', '#16a34a', 8)
+on conflict (key) do nothing;
+insert into public.app_pins (app_key) select key from public.apps on conflict (app_key) do nothing;
+insert into public.notif_rules (event_key, app_key, label, label_bn, enabled, audience, options, sort_order) values
+  ('requisition.new_requisition', 'requisition', 'New requisition (to app admins)', 'নতুন রিকুইজিশন (অ্যাপের Admin কে)', true, 'app_admins', '{}', 45)
+on conflict (event_key) do update set app_key = excluded.app_key, label = excluded.label, label_bn = excluded.label_bn, sort_order = excluded.sort_order;-- =====================================================================
+--  16. ভিজিটর লিংক (v11): লগইন ছাড়া শুধু দেখা — এখন শুধু Worker Attendance & Wage
+--  লিংকের টোকেন (আর পিন দেওয়া থাকলে পিন) ডাটাবেসেই যাচাই হয়; ঠিক হলে শুধু সেই অ্যাপের ডাটা দেয়।
+--  ভিজিটর কিছুই লিখতে পারে না (অ্যাপ ব্রাউজারে শুধু দেখার জন্য চলে)।
+-- =====================================================================
+create extension if not exists pgcrypto with schema extensions;
+create or replace function public.gas_visitor_data(p_app text, p_token text, p_pin text default '')
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_tok text; v_en text; v_hash text; v_sheets jsonb; v_props jsonb;
+begin
+  if p_app is distinct from 'worker-attendance' then return jsonb_build_object('ok', false); end if;
+  select max(case when key = 'VISITOR_TOKEN' then value end), max(case when key = 'VISITOR_ENABLED' then value end),
+         max(case when key = 'VISITOR_PIN_HASH' then value end)
+    into v_tok, v_en, v_hash
+  from public.gas_props where app_key = p_app and scope = 'script';
+  if coalesce(v_en, '') <> 'true' or coalesce(v_tok, '') = '' or coalesce(p_token, '') <> v_tok then
+    perform pg_sleep(0.4);
+    return jsonb_build_object('ok', false);
+  end if;
+  if coalesce(v_hash, '') <> '' and encode(extensions.digest('scs-visitor|' || coalesce(p_pin, ''), 'sha256'), 'hex') <> v_hash then
+    if coalesce(p_pin, '') <> '' then perform pg_sleep(0.8); end if;     -- ভুল পিনে দেরি (অনুমান করে পিন বের করা কঠিন)
+    return jsonb_build_object('ok', false, 'pin', true, 'props', jsonb_build_array(
+      jsonb_build_object('scope', 'script', 'key', 'VISITOR_TOKEN', 'value', v_tok),
+      jsonb_build_object('scope', 'script', 'key', 'VISITOR_ENABLED', 'value', 'true'),
+      jsonb_build_object('scope', 'script', 'key', 'VISITOR_PIN_HASH', 'value', 'required')));
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('name', name, 'idx', idx, 'data', data)), '[]'::jsonb) into v_sheets
+  from public.gas_sheets where app_key = p_app;
+  select coalesce(jsonb_agg(jsonb_build_object('scope', scope, 'key', key, 'value', value)), '[]'::jsonb) into v_props
+  from public.gas_props where app_key = p_app and scope = 'script'
+    and key !~* '(ADMIN_PIN|USER_PIN|SECRET|PASSWORD|API_?KEY|AUTO_BACKUP)';
+  return jsonb_build_object('ok', true, 'sheets', v_sheets, 'props', v_props);
+end $$;
+revoke execute on function public.gas_visitor_data(text, text, text) from public;
+grant execute on function public.gas_visitor_data(text, text, text) to anon, authenticated;
+-- =====================================================================
+--  17. টোটাল ব্যাকআপ (v11): লাইফটাইম / বছর / মাস / তারিখ থেকে তারিখ + নিরাপদ রিসেট
+-- =====================================================================
+drop function if exists public.scs_backup_snapshot();
+create or replace function public.scs_backup_snapshot(p_from date default null, p_to date default null) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r record; v jsonb; tbls jsonb := '{}'::jsonb; cnt jsonb := '{}'::jsonb; col text; life boolean := p_from is null and p_to is null;
+begin
+  if auth.uid() is not null and not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  for r in select tablename from pg_tables where schemaname = 'public' and tablename <> all (public.scs_backup_excluded()) order by tablename loop
+    col := null;
+    if not life then
+      -- সময়ের কলাম থাকলে সেই সময়ের সারি; না থাকলে (সেটিং, অ্যাকাউন্ট, অ্যাপের শিট) পুরোটা
+      select c.column_name into col from information_schema.columns c
+       where c.table_schema = 'public' and c.table_name = r.tablename and c.column_name in ('created_at', 'at')
+         and r.tablename not in ('profiles', 'apps', 'app_access', 'app_pins', 'sys_settings', 'notif_rules', 'gas_sheets', 'gas_props', 'gas_links', 'gas_aliases')
+       order by case c.column_name when 'created_at' then 1 else 2 end limit 1;
+    end if;
+    if col is null then
+      execute format('select coalesce(jsonb_agg(to_jsonb(t)), ''[]''::jsonb) from public.%I t', r.tablename) into v;
+    else
+      execute format('select coalesce(jsonb_agg(to_jsonb(t)), ''[]''::jsonb) from public.%I t where (t.%I at time zone ''Asia/Dhaka'')::date between $1 and $2',
+        r.tablename, col) into v using coalesce(p_from, date '1900-01-01'), coalesce(p_to, date '2999-12-31');
+    end if;
+    tbls := tbls || jsonb_build_object(r.tablename, v);
+    cnt := cnt || jsonb_build_object(r.tablename, jsonb_array_length(v));
+  end loop;
+  -- রিসেটের আগে লাইফটাইম ব্যাকআপ বাধ্যতামূলক: কখন নেওয়া হলো মনে রাখা
+  if life and auth.uid() is not null then
+    insert into public.sys_settings (key, value, updated_at, updated_by) values ('last_full_backup', to_jsonb(now()), now(), auth.uid())
+    on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by;
+  end if;
+  return jsonb_build_object('format', 'scs-management-backup', 'version', 2, 'created_at', now(),
+    'scope', case when life then 'lifetime' else 'period' end, 'from', p_from, 'to', p_to,
+    'note', 'Restore: SCS Management > Admin Console > Backup > Restore from file. Period backups contain only the rows created in that period (app sheets & settings are always complete). Storage files (photos, PDFs) are not inside this file.',
+    'counts', cnt, 'tables', tbls);
+end $$;
+revoke execute on function public.scs_backup_snapshot(date, date) from public, anon;
+
+-- সব অ্যাপের সব ডাটা মুছে ফেলা (অ্যাকাউন্ট, অ্যাপ, পিন, সেটিং থাকে)
+-- শর্ত: Super Admin + গত ৬০ মিনিটে লাইফটাইম ব্যাকআপ + ইমেইলে পাওয়া কোড + নিশ্চিতকরণ বাক্য
+create or replace function public.scs_reset_all(p_code text, p_phrase text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare s text; j jsonb; last_bk timestamptz; t text; n int; res jsonb := '{}'::jsonb;
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  if coalesce(p_phrase, '') <> 'ERASE ALL DATA' then raise exception 'Type the confirmation text exactly: ERASE ALL DATA'; end if;
+  select (value #>> '{}')::timestamptz into last_bk from public.sys_settings where key = 'last_full_backup';
+  if last_bk is null or last_bk < now() - interval '60 minutes' then
+    raise exception 'Take a LIFETIME backup first (within the last 60 minutes). / আগে লাইফটাইম ব্যাকআপ নিন (গত ৬০ মিনিটের মধ্যে)।';
+  end if;
+  select value into s from public.sys_secrets where key = 'reset_code' for update;
+  if s is null then raise exception 'Request the email code first. / আগে ইমেইলে কোড নিন।'; end if;
+  j := s::jsonb;
+  if (j ->> 'exp')::bigint < (extract(epoch from now()) * 1000)::bigint then
+    delete from public.sys_secrets where key = 'reset_code';
+    raise exception 'The code has expired. Request a new one. / কোডের মেয়াদ শেষ, নতুন কোড নিন।';
+  end if;
+  if coalesce((j ->> 'tries')::int, 0) >= 5 then
+    delete from public.sys_secrets where key = 'reset_code';
+    raise exception 'Too many wrong codes. Request a new one. / অনেকবার ভুল কোড, নতুন কোড নিন।';
+  end if;
+  if encode(extensions.digest('scs-reset|' || coalesce(trim(p_code), ''), 'sha256'), 'hex') <> j ->> 'hash' then
+    update public.sys_secrets set value = jsonb_set(j, '{tries}', to_jsonb(coalesce((j ->> 'tries')::int, 0) + 1))::text where key = 'reset_code';
+    return jsonb_build_object('ok', false, 'error', 'Wrong code. / ভুল কোড।');
+  end if;
+  delete from public.sys_secrets where key = 'reset_code';
+
+  perform set_config('scs.restoring', '1', true);
+  foreach t in array array['gas_sheets', 'gas_props', 'gas_files', 'gas_versions', 'gas_locks',
+    'chem_orders', 'chem_products', 'chem_sellers', 'chem_settings', 'att_records', 'att_employees', 'att_settings', 'att_monthly_summary',
+    'mr_month_data', 'mr_settings', 'leave_applications', 'leave_employees', 'leave_settings', 'leave_signatures',
+    'notifications', 'notif_sent'] loop
+    if to_regclass('public.' || t) is not null then
+      execute format('delete from public.%I where true', t);
+      get diagnostics n = row_count;
+      res := res || jsonb_build_object(t, n);
+    end if;
+  end loop;
+  perform set_config('scs.restoring', '0', true);
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, changed_fields, actor_id, actor_email, actor_name)
+  select 'core', 'all', 'System', 'FULL RESET', 'Delete', res, null, null, auth.uid(), p.email, p.full_name from public.profiles p where p.id = auth.uid();
+  delete from public.sys_settings where key = 'last_full_backup';
+  return jsonb_build_object('ok', true, 'deleted', res);
+end $$;
+revoke execute on function public.scs_reset_all(text, text) from public, anon;
+-- =====================================================================
+--  18. অ্যাকাউন্টের নিরাপত্তা, নোটিফিকেশন পছন্দ, অ্যাপের ক্রম (v12)
+-- =====================================================================
+alter table public.profiles add column if not exists must_change_pw boolean not null default false;
+alter table public.profiles add column if not exists left_at timestamptz;
+
+-- প্রোফাইল পাহারা: ইউজার শুধু নাম, ছবি আর (প্রথমবার) মোবাইল দিতে পারে
+create or replace function public.profiles_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is not null then
+    if not public.is_super_admin() then
+      new.status := old.status;
+      new.is_super_admin := old.is_super_admin;
+      new.approved_by := old.approved_by;
+      new.approved_at := old.approved_at;
+      new.email := old.email;
+      new.designation := old.designation;
+      new.department := old.department;
+      new.is_employee := old.is_employee;
+      new.employee_id := old.employee_id;                      -- Employee ID শুধু Super Admin
+      new.left_at := old.left_at;
+      if coalesce(current_setting('scs.sys', true), '') <> '1' then
+        new.must_change_pw := old.must_change_pw;
+        -- মোবাইল একবার দেওয়া হলে বদলাতে অনুরোধ লাগে (Super Admin অনুমোদন দেন)
+        if coalesce(old.phone, '') <> '' and new.phone is distinct from old.phone then new.phone := old.phone; end if;
+      end if;
+    elsif new.status = 'active' and old.status <> 'active' then
+      new.approved_by := auth.uid(); new.approved_at := now();
+    end if;
+    new.updated_by := auth.uid();
+  end if;
+  new.employee_id := nullif(trim(coalesce(new.employee_id, '')), '');
+  if new.status = 'active' and new.is_employee and new.employee_id is null then
+    new.employee_id := public.scs_next_emp_id();
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+
+-- ডকুমেন্ট: ইউজার আপলোড ও ডাউনলোড করতে পারে, মুছতে পারেন শুধু Super Admin
+drop policy if exists scs_doc_delete on public.profile_documents;
+create policy scs_doc_delete on public.profile_documents for delete to authenticated using (public.is_super_admin());
+drop policy if exists scs_prof_files_delete on storage.objects;
+create policy scs_prof_files_delete on storage.objects for delete to authenticated using (bucket_id = 'scs-files' and
+  (storage.foldername(name))[1] = 'profiles' and public.is_super_admin());
+
+-- মোবাইল / ইমেইল বদলের অনুরোধ
+create table if not exists public.profile_change_requests (
+  id          bigint generated always as identity primary key,
+  user_id     uuid not null references public.profiles(id) on delete cascade,
+  field       text not null check (field in ('phone', 'email')),
+  old_value   text,
+  new_value   text not null,
+  status      text not null default 'pending' check (status in ('pending', 'approved', 'rejected', 'cancelled')),
+  created_at  timestamptz not null default now(),
+  decided_by  uuid,
+  decided_at  timestamptz,
+  note        text default ''
+);
+alter table public.profile_change_requests enable row level security;
+drop policy if exists scs_pcr_read on public.profile_change_requests;
+create policy scs_pcr_read on public.profile_change_requests for select to authenticated using (user_id = auth.uid() or public.is_super_admin());
+
+create or replace function public.scs_request_change(p_field text, p_value text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v text := trim(coalesce(p_value, '')); old text; me public.profiles;
+begin
+  select * into me from public.profiles where id = auth.uid();
+  if me.id is null then raise exception 'Login required'; end if;
+  if p_field = 'phone' then
+    v := regexp_replace(v, '[\s-]', '', 'g');
+    if v !~ '^(\+?88)?01[3-9]\d{8}$' then raise exception 'Enter a valid mobile number (01XXXXXXXXX). / সঠিক মোবাইল নম্বর দিন।'; end if;
+    v := right(v, 11);
+    if exists (select 1 from public.profiles where id <> me.id and right(regexp_replace(coalesce(phone, ''), '\D', '', 'g'), 11) = v) then
+      raise exception 'This mobile number is already used by another account. / এই নম্বর অন্য অ্যাকাউন্টে আছে।';
+    end if;
+    old := me.phone;
+  elsif p_field = 'email' then
+    v := lower(v);
+    if v !~ '^[^@\s]+@[^@\s]+\.[^@\s]+$' then raise exception 'Enter a valid email. / সঠিক ইমেইল দিন।'; end if;
+    if exists (select 1 from auth.users where lower(email) = v and id <> me.id) then raise exception 'This email is already used. / এই ইমেইল অন্য অ্যাকাউন্টে আছে।'; end if;
+    old := me.email;
+  else raise exception 'Unknown field';
+  end if;
+  update public.profile_change_requests set status = 'cancelled', decided_at = now() where user_id = me.id and field = p_field and status = 'pending';
+  insert into public.profile_change_requests (user_id, field, old_value, new_value) values (me.id, p_field, old, v);
+  perform public.scs_notify_event('core.change_request', 'Change request · ' || coalesce(nullif(me.full_name, ''), me.email),
+    case p_field when 'phone' then 'Mobile: ' else 'Email: ' end || coalesce(old, '—') || ' → ' || v, '/admin.html', null, me.id);
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.scs_request_change(text, text) from public, anon;
+
+-- Super Admin: অনুরোধ অনুমোদন / বাতিল (মোবাইল এখানেই বদলায়; ইমেইল বদলায় সার্ভার ফাংশন, তারপর এটা ডাকে)
+create or replace function public.scs_decide_change(p_id bigint, p_approve boolean, p_note text default '') returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r public.profile_change_requests;
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  select * into r from public.profile_change_requests where id = p_id and status = 'pending' for update;
+  if r.id is null then raise exception 'Request not found or already decided.'; end if;
+  if p_approve and r.field = 'phone' then update public.profiles set phone = r.new_value where id = r.user_id; end if;
+  if p_approve and r.field = 'email' then update public.profiles set email = r.new_value where id = r.user_id; end if;
+  update public.profile_change_requests set status = case when p_approve then 'approved' else 'rejected' end,
+    decided_by = auth.uid(), decided_at = now(), note = coalesce(p_note, '') where id = r.id;
+  perform public.scs_notify_event('core.change_decided',
+    case when p_approve then 'Your change was approved ✅' else 'Your change was not approved' end,
+    case r.field when 'phone' then 'Mobile: ' else 'Email: ' end || r.new_value || case when coalesce(p_note, '') <> '' then ' · ' || p_note else '' end,
+    '/profile.html', r.user_id, null);
+  return jsonb_build_object('ok', true, 'field', r.field, 'user_id', r.user_id, 'value', r.new_value);
+end $$;
+revoke execute on function public.scs_decide_change(bigint, boolean, text) from public, anon;
+
+-- পাসওয়ার্ড বদলানোর পর: "পাসওয়ার্ড বদলাতে হবে" চিহ্ন সরানো + নিরাপত্তা নোটিফিকেশন
+create or replace function public.scs_password_changed() returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  perform set_config('scs.sys', '1', true);
+  update public.profiles set must_change_pw = false where id = auth.uid();
+  perform set_config('scs.sys', '0', true);
+  perform public.scs_notify_event('core.password_changed', 'Your password was changed 🔐',
+    'If this was not you, contact the admin at once. / আপনি না করে থাকলে সাথে সাথে অ্যাডমিনকে জানান।', '/profile.html', auth.uid(), null);
+end $$;
+revoke execute on function public.scs_password_changed() from public, anon;
+
+-- অ্যাকাউন্ট বন্ধ: "চাকরি ছেড়েছে — ইতিহাস থাকবে"
+create or replace function public.scs_user_left(p_user uuid) returns jsonb
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  if p_user = auth.uid() then raise exception 'You cannot do this to your own account.'; end if;
+  update public.profiles set status = 'disabled', is_super_admin = false, left_at = now() where id = p_user;
+  delete from public.app_access where user_id = p_user;
+  delete from public.push_subscriptions where user_id = p_user;
+  delete from public.notifications where user_id = p_user;
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.scs_user_left(uuid) from public, anon;
+
+-- নোটিফিকেশন পছন্দ: ইউজার নিজে চালু/বন্ধ করে; অ্যাডমিন কারও জন্য বন্ধ করে দিতে পারেন (admin_off)
+create table if not exists public.notif_prefs (
+  user_id   uuid not null references public.profiles(id) on delete cascade,
+  event_key text not null,
+  enabled   boolean not null default true,
+  admin_off boolean not null default false,
+  updated_at timestamptz default now(),
+  primary key (user_id, event_key)
+);
+alter table public.notif_prefs enable row level security;
+drop policy if exists scs_np_read on public.notif_prefs;
+drop policy if exists scs_np_write on public.notif_prefs;
+create policy scs_np_read  on public.notif_prefs for select to authenticated using (user_id = auth.uid() or public.is_super_admin());
+create policy scs_np_write on public.notif_prefs for all to authenticated using (user_id = auth.uid() or public.is_super_admin()) with check (user_id = auth.uid() or public.is_super_admin());
+create or replace function public.notif_prefs_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() then
+    new.admin_off := case when tg_op = 'UPDATE' then old.admin_off else false end;   -- ইউজার অ্যাডমিনের বন্ধ খুলতে পারে না
+  end if;
+  new.updated_at := now();
+  return new;
+end $$;
+drop trigger if exists notif_prefs_guard on public.notif_prefs;
+create trigger notif_prefs_guard before insert or update on public.notif_prefs for each row execute function public.notif_prefs_guard();
+
+create or replace function public.scs_notify_event(p_event text, p_title text, p_body text, p_url text,
+                                                   p_target uuid default null, p_exclude uuid default null)
+returns int language plpgsql security definer set search_path = public as $$
+declare r public.notif_rules; v_app text; v_aud text; n int := 0;
+begin
+  select * into r from public.notif_rules where event_key = p_event;
+  if found and not r.enabled then return 0; end if;
+  v_app := coalesce(r.app_key, split_part(p_event, '.', 1));
+  v_aud := coalesce(r.audience, 'app_users');
+  insert into public.notifications (user_id, app_key, title, body, url)
+  select p.id, v_app, p_title, coalesce(p_body, ''), coalesce(p_url, '/')
+  from public.profiles p
+  where p.status = 'active' and p.id is distinct from p_exclude and (
+    case v_aud
+      when 'person'       then p.id = p_target
+      when 'super_admins' then p.is_super_admin
+      when 'app_admins'   then p.is_super_admin or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = v_app and a.role = 'admin')
+      when 'person_admins' then p.id = p_target or p.is_super_admin
+                               or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = v_app and a.role = 'admin')
+      else p.is_super_admin or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = v_app)
+    end)
+    -- নিজের বন্ধ করা বা অ্যাডমিনের বন্ধ করা নোটিফিকেশন যায় না (নিরাপত্তার নোটিফিকেশন সবসময় যায়)
+    and (p_event in ('core.password_changed', 'core.account_approved') or not exists (
+      select 1 from public.notif_prefs np where np.user_id = p.id and np.event_key = p_event and (not np.enabled or np.admin_off)));
+  get diagnostics n = row_count;
+  if n > 0 then perform public.scs_push_kick(); end if;
+  return n;
+end $$;
+revoke execute on function public.scs_notify_event(text, text, text, text, uuid, uuid) from public, anon, authenticated;
+
+insert into public.notif_rules (event_key, app_key, label, label_bn, enabled, audience, options, sort_order) values
+  ('core.change_request',   'core', 'Mobile / email change request (to Super Admins)', 'মোবাইল / ইমেইল বদলের অনুরোধ (Super Admin কে)', true, 'super_admins', '{}', 3),
+  ('core.change_decided',   'core', 'Change request approved / rejected (to the person)', 'বদলের অনুরোধের সিদ্ধান্ত (সংশ্লিষ্ট ব্যক্তিকে)', true, 'person', '{}', 4),
+  ('core.password_changed', 'core', 'Password changed — security alert (to the person)', 'পাসওয়ার্ড বদলানো হয়েছে — নিরাপত্তা সতর্কতা (সংশ্লিষ্ট ব্যক্তিকে)', true, 'person', '{}', 5)
+on conflict (event_key) do update set app_key = excluded.app_key, label = excluded.label, label_bn = excluded.label_bn, sort_order = excluded.sort_order;
+
+-- অ্যাপের ক্রম (Super Admin)
+create or replace function public.scs_apps_reorder(p_keys text[]) returns void
+language plpgsql security definer set search_path = public as $$
+declare i int;
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  for i in 1 .. coalesce(array_length(p_keys, 1), 0) loop
+    update public.apps set sort_order = i where key = p_keys[i];
+  end loop;
+end $$;
+revoke execute on function public.scs_apps_reorder(text[]) from public, anon;
+-- =====================================================================
+--  19. কোম্পানির লাইব্রেরি (v13): প্যাড, সিল, সিগনেচার, লোগো — একবার আপলোড, সব অ্যাপে ব্যবহার
+--  ফাইল থাকে Storage এর scs-public/brand/ এ (সরাসরি লিংক, Google Drive লাগে না)
+-- =====================================================================
+create table if not exists public.brand_assets (
+  id         uuid primary key default gen_random_uuid(),
+  kind       text not null check (kind in ('pad', 'seal', 'signature', 'logo', 'other')),
+  title      text not null default '',
+  url        text not null,
+  path       text not null default '',
+  mime       text not null default '',
+  sort_order int not null default 0,
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+alter table public.brand_assets enable row level security;
+drop policy if exists scs_ba_read on public.brand_assets;
+drop policy if exists scs_ba_write on public.brand_assets;
+create policy scs_ba_read  on public.brand_assets for select to authenticated using (true);
+create policy scs_ba_write on public.brand_assets for all to authenticated using (public.is_super_admin()) with check (public.is_super_admin());
+select public.scs_attach_triggers('brand_assets', 'core', 'Company library', 'title', false);
+-- =====================================================================
+--  20. ধাপ ৩ এর অ্যাপ (v14): Central Store, Projects, Quotation, Workspace (ইঞ্জিনে)
+-- =====================================================================
+insert into public.apps (key, name, name_bn, description, path, icon, color, sort_order) values
+  ('central-store', 'SCS Central Store', 'এসসিএস সেন্ট্রাল স্টোর',  'Materials & equipment stock in/out, ledger, reports', '/apps/central-store/', '🏬', '#0284c7', 9),
+  ('projects',      'SCS Projects',      'এসসিএস প্রজেক্টস',       'Projects, labour, dues, bills & measurements',        '/apps/projects/',      '🏗️', '#9333ea', 10),
+  ('quotation',     'SCS Quotation',     'এসসিএস কোটেশন',         'Quotations on letterhead, PDF, Word & archive',       '/apps/quotation/',     '📝', '#be185d', 11),
+  ('workspace',     'SCS Workspace',     'এসসিএস ওয়ার্কস্পেস',      'Letters & documents on letterhead, folders & archive', '/apps/workspace/',     '🗂️', '#475569', 12)
+on conflict (key) do nothing;
+insert into public.app_pins (app_key) select key from public.apps on conflict (app_key) do nothing;
+-- =====================================================================
+--  21. v15: বড় ডাটা (টুকরো করে রাখা), সব অ্যাপে একই ব্যাকআপ · রিস্টোর · রিসেট,
+--      কাজের নোটিফিকেশনে "পরে মনে করিয়ে দিন", হাজিরার দ্বিতীয় রিমাইন্ডার
+-- =====================================================================
+
+-- 21.1 বড় শিট: ১.৫ MB এর বেশি হলে রো গুলো কয়েক MB এর টুকরো হয়ে gas_chunks এ থাকে
+--      (একটা অনুরোধে ৭৮ MB পাঠাতে হয় না; একটা জিনিস বদলালে শুধু সেই টুকরোটা যায়)
+alter table public.gas_sheets add column if not exists chunks text[];
+create table if not exists public.gas_chunks (
+  app_key    text not null,
+  name       text not null,
+  h          text not null,
+  data       jsonb not null default '[]'::jsonb,
+  created_at timestamptz not null default now(),
+  primary key (app_key, name, h)
+);
+alter table public.gas_chunks enable row level security;
+drop policy if exists scs_gc_read on public.gas_chunks;
+create policy scs_gc_read on public.gas_chunks for select to authenticated using (public.gas_can(app_key));
+
+create or replace function public.gas_put_chunk(p_app text, p_name text, p_h text, p_data jsonb, p_via text default null)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not public.has_app(p_app) and (p_via is null or not public.gas_can(p_app, true, p_via)) then raise exception 'No access to this app'; end if;
+  if jsonb_typeof(p_data) is distinct from 'array' then raise exception 'Bad sheet part'; end if;
+  insert into public.gas_chunks (app_key, name, h, data) values (p_app, p_name, p_h, p_data)
+  on conflict (app_key, name, h) do update set created_at = now();
+end $$;
+revoke execute on function public.gas_put_chunk(text, text, text, jsonb, text) from public, anon;
+
+-- পুরো শিট (টুকরো থাকলে জোড়া লাগিয়ে) — শুধু ডাটাবেসের ভেতরের ফাংশনগুলোর জন্য
+create or replace function public.gas_sheet_data(p_app text, p_name text) returns jsonb
+language sql stable security definer set search_path = public as $$
+  select case when s.chunks is null or cardinality(s.chunks) = 0 then s.data
+    else (select coalesce(jsonb_agg(r.v order by c.o, r.o), '[]'::jsonb)
+          from unnest(s.chunks) with ordinality as c(hh, o)
+          join public.gas_chunks g on g.app_key = s.app_key and g.name = s.name and g.h = c.hh
+          cross join lateral jsonb_array_elements(g.data) with ordinality as r(v, o)) end
+  from public.gas_sheets s where s.app_key = p_app and s.name = p_name;
+$$;
+revoke execute on function public.gas_sheet_data(text, text) from public, anon, authenticated;
+
+-- আর কাজে লাগে না এমন টুকরো মোছা (১৫ মিনিটের পুরনো — চলমান সেভের টুকরো মোছে না)
+create or replace function public.gas_chunks_gc(p_app text, p_name text) returns void
+language sql security definer set search_path = public as $$
+  delete from public.gas_chunks g where g.app_key = p_app and g.name = p_name and g.created_at < now() - interval '15 minutes'
+    and not exists (select 1 from public.gas_sheets s where s.app_key = p_app and s.name = p_name and g.h = any (coalesce(s.chunks, '{}'::text[])));
+$$;
+revoke execute on function public.gas_chunks_gc(text, text) from public, anon, authenticated;
+
+-- gas_commit: শিটে data না পাঠিয়ে chunks (টুকরোর তালিকা) পাঠানো যায়
+create or replace function public.gas_commit(p_app text, p_sheets jsonb, p_props jsonb, p_audit jsonb, p_via text default null)
+returns jsonb language plpgsql security definer set search_path = public as $$
+declare s jsonb; p jsonb; a jsonb; cur bigint; out jsonb := '{}'::jsonb; v bigint; ch text[];
+  v_uid uuid := auth.uid(); v_email text; v_name text;
+begin
+  if not public.has_app(p_app) then
+    if p_via is null or not public.gas_can(p_app, true, p_via) then raise exception 'No access to this app'; end if;
+    p_props := '[]'::jsonb;
+  end if;
+  for s in select * from jsonb_array_elements(coalesce(p_sheets, '[]'::jsonb)) loop
+    select version into cur from public.gas_sheets where app_key = p_app and name = s ->> 'name' for update;
+    if coalesce(cur, 0) <> coalesce((s ->> 'base')::bigint, 0) then
+      raise exception 'SCS_CONFLICT %', s ->> 'name';
+    end if;
+    ch := null;
+    if jsonb_typeof(s -> 'chunks') = 'array' then
+      ch := array(select jsonb_array_elements_text(s -> 'chunks'));
+      if exists (select 1 from unnest(ch) as x(hh) where not exists (
+          select 1 from public.gas_chunks g where g.app_key = p_app and g.name = s ->> 'name' and g.h = x.hh)) then
+        raise exception 'SCS_CONFLICT % (missing part)', s ->> 'name';
+      end if;
+    end if;
+    if coalesce((s ->> 'deleted')::boolean, false) then
+      delete from public.gas_sheets where app_key = p_app and name = s ->> 'name';
+      delete from public.gas_chunks where app_key = p_app and name = s ->> 'name';
+      v := coalesce(cur, 0) + 1;
+    elsif cur is null then
+      insert into public.gas_sheets (app_key, name, idx, data, meta, version, updated_by, chunks)
+      values (p_app, s ->> 'name', coalesce((s ->> 'idx')::int, 0), case when ch is null then coalesce(s -> 'data', '[]'::jsonb) else '[]'::jsonb end,
+              coalesce(s -> 'meta', '{}'::jsonb), 1, v_uid, ch);
+      v := 1;
+    else
+      update public.gas_sheets set
+        data = case when ch is not null then '[]'::jsonb else coalesce(s -> 'data', data) end,
+        chunks = case when ch is not null then ch when s ? 'data' then null else chunks end,
+        meta = coalesce(s -> 'meta', meta), idx = coalesce((s ->> 'idx')::int, idx), version = version + 1, updated_at = now(), updated_by = v_uid
+      where app_key = p_app and name = s ->> 'name' returning version into v;
+    end if;
+    perform public.gas_chunks_gc(p_app, s ->> 'name');
+    insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (p_app, s ->> 'name', v, now(), v_uid)
+    on conflict (app_key, name) do update set version = excluded.version, updated_at = now(), updated_by = v_uid;
+    out := out || jsonb_build_object(s ->> 'name', v);
+  end loop;
+  for p in select * from jsonb_array_elements(coalesce(p_props, '[]'::jsonb)) loop
+    if (p ->> 'scope') <> 'script' and (p ->> 'scope') <> 'user:' || v_uid::text then continue; end if;
+    if p -> 'value' is null or jsonb_typeof(p -> 'value') = 'null' then
+      delete from public.gas_props where app_key = p_app and scope = p ->> 'scope' and key = p ->> 'key';
+    else
+      insert into public.gas_props (app_key, scope, key, value, updated_at, updated_by) values (p_app, p ->> 'scope', p ->> 'key', p ->> 'value', now(), v_uid)
+      on conflict (app_key, scope, key) do update set value = excluded.value, updated_at = now(), updated_by = v_uid;
+    end if;
+  end loop;
+  if jsonb_array_length(coalesce(p_props, '[]'::jsonb)) > 0 then
+    insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (p_app, '#props', 1, now(), v_uid)
+    on conflict (app_key, name) do update set version = public.gas_versions.version + 1, updated_at = now(), updated_by = v_uid;
+  end if;
+  if jsonb_array_length(coalesce(p_audit, '[]'::jsonb)) > 0 then
+    select email, coalesce(nullif(full_name, ''), email) into v_email, v_name from public.profiles where id = v_uid;
+    for a in select * from jsonb_array_elements(p_audit) limit 200 loop
+      insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, changed_fields, actor_id, actor_email, actor_name)
+      values (p_app, 'sheet:' || coalesce(a ->> 'sheet', ''), coalesce(a ->> 'entity', a ->> 'sheet'), left(coalesce(a ->> 'ref', ''), 200),
+              coalesce(a ->> 'action', 'Edit'), public.scs_mask_secrets(a -> 'before'), public.scs_mask_secrets(a -> 'after'),
+              case when jsonb_typeof(a -> 'fields') = 'array' then array(select jsonb_array_elements_text(a -> 'fields')) else null end,
+              v_uid, v_email, coalesce(v_name, 'System'));
+    end loop;
+  end if;
+  return out;
+end $$;
+revoke execute on function public.gas_commit(text, jsonb, jsonb, jsonb, text) from public, anon;
+
+-- শিট পড়ে এমন ডাটাবেস ফাংশনগুলো এখন টুকরো জোড়া লাগিয়ে পড়ে
+create or replace function public.scs_on_leave(p_emp text, p_day text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from jsonb_array_elements(coalesce(public.gas_sheet_data('leave', 'Leave Applications'), '[]'::jsonb)) r
+    where jsonb_typeof(r) = 'array'
+      and lower(public.gas_cell_text(r -> 2)) = lower(p_emp)
+      and public.gas_cell_text(r -> 12) = 'Approved'
+      and public.gas_cell_text(r -> 6) <= p_day and public.gas_cell_text(r -> 7) >= p_day
+  ) or exists (
+    select 1 from public.leave_applications l
+    where l.emp_id = p_emp and l.status = 'Approved' and l.from_date <= p_day and l.to_date >= p_day
+  );
+$$;
+revoke execute on function public.scs_on_leave(text, text) from public, anon;
+-- সেই দিনের জন্য ছুটির আবেদন করা আছে (Approved বা অপেক্ষায়) — সেদিন হাজিরার রিমাইন্ডার যায় না
+create or replace function public.scs_leave_applied(p_emp text, p_day text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (
+    select 1 from jsonb_array_elements(coalesce(public.gas_sheet_data('leave', 'Leave Applications'), '[]'::jsonb)) r
+    where jsonb_typeof(r) = 'array'
+      and lower(public.gas_cell_text(r -> 2)) = lower(p_emp)
+      and public.gas_cell_text(r -> 12) in ('Approved', 'Pending')
+      and public.gas_cell_text(r -> 6) <= p_day and public.gas_cell_text(r -> 7) >= p_day
+  ) or public.scs_on_leave(p_emp, p_day);
+$$;
+revoke execute on function public.scs_leave_applied(text, text) from public, anon;
+
+create or replace function public.gas_visitor_data(p_app text, p_token text, p_pin text default '')
+returns jsonb language plpgsql security definer set search_path = public, extensions as $$
+declare v_tok text; v_en text; v_hash text; v_sheets jsonb; v_props jsonb;
+begin
+  if p_app is distinct from 'worker-attendance' then return jsonb_build_object('ok', false); end if;
+  select max(case when key = 'VISITOR_TOKEN' then value end), max(case when key = 'VISITOR_ENABLED' then value end),
+         max(case when key = 'VISITOR_PIN_HASH' then value end)
+    into v_tok, v_en, v_hash
+  from public.gas_props where app_key = p_app and scope = 'script';
+  if coalesce(v_en, '') <> 'true' or coalesce(v_tok, '') = '' or coalesce(p_token, '') <> v_tok then
+    perform pg_sleep(0.4);
+    return jsonb_build_object('ok', false);
+  end if;
+  if coalesce(v_hash, '') <> '' and encode(extensions.digest('scs-visitor|' || coalesce(p_pin, ''), 'sha256'), 'hex') <> v_hash then
+    if coalesce(p_pin, '') <> '' then perform pg_sleep(0.8); end if;
+    return jsonb_build_object('ok', false, 'pin', true, 'props', jsonb_build_array(
+      jsonb_build_object('scope', 'script', 'key', 'VISITOR_TOKEN', 'value', v_tok),
+      jsonb_build_object('scope', 'script', 'key', 'VISITOR_ENABLED', 'value', 'true'),
+      jsonb_build_object('scope', 'script', 'key', 'VISITOR_PIN_HASH', 'value', 'required')));
+  end if;
+  select coalesce(jsonb_agg(jsonb_build_object('name', name, 'idx', idx, 'data', public.gas_sheet_data(app_key, name))), '[]'::jsonb) into v_sheets
+  from public.gas_sheets where app_key = p_app;
+  select coalesce(jsonb_agg(jsonb_build_object('scope', scope, 'key', key, 'value', value)), '[]'::jsonb) into v_props
+  from public.gas_props where app_key = p_app and scope = 'script'
+    and key !~* '(ADMIN_PIN|USER_PIN|SECRET|PASSWORD|API_?KEY|AUTO_BACKUP)';
+  return jsonb_build_object('ok', true, 'sheets', v_sheets, 'props', v_props);
+end $$;
+revoke execute on function public.gas_visitor_data(text, text, text) from public;
+grant execute on function public.gas_visitor_data(text, text, text) to anon, authenticated;
+
+-- 21.2 হাজিরার রিমাইন্ডার: অফিস শুরুর সময় একবার, ১০ মিনিট পরেও না দিলে আরেকবার।
+--      সেদিনের জন্য ছুটির আবেদন (Approved বা অপেক্ষায়) থাকলে যায় না। শুক্রবার/ছুটির দিনে যায় না।
+create or replace function public.scs_attendance_reminders() returns int
+language plpgsql security definer set search_path = public as $$
+declare d text; now_min int; wd int; v_in text; v_out text; in_min int; out_min int; hol text;
+  rin public.notif_rules; rout public.notif_rules; n int := 0; c int; recs jsonb; settings jsonb; v_k text; v_second boolean;
+begin
+  d := to_char(now() at time zone 'Asia/Dhaka', 'YYYY-MM-DD');
+  now_min := extract(hour from now() at time zone 'Asia/Dhaka')::int * 60 + extract(minute from now() at time zone 'Asia/Dhaka')::int;
+  wd := extract(dow from now() at time zone 'Asia/Dhaka')::int;
+  if wd = 5 then return 0; end if;
+  settings := public.gas_sheet_data('attendance', 'Settings');
+  select string_agg(case when lower(public.gas_cell_text(r -> 0)) = 'holidays' then public.gas_cell_text(r -> 1) end, ','),
+         max(case when public.gas_cell_text(r -> 0) = 'officeInTime' then public.gas_cell_text(r -> 1, true) end),
+         max(case when public.gas_cell_text(r -> 0) = 'officeOutTime' then public.gas_cell_text(r -> 1, true) end)
+    into hol, v_in, v_out
+  from jsonb_array_elements(coalesce(settings, '[]'::jsonb)) r;
+  if position(d in coalesce(hol, '')) > 0 then return 0; end if;
+  v_in := coalesce(nullif(v_in, ''), '09:00'); v_out := coalesce(nullif(v_out, ''), '17:00');
+  in_min := public.scs_time_min(v_in); out_min := public.scs_time_min(v_out);
+  select * into rin from public.notif_rules where event_key = 'attendance.clock_in_reminder';
+  select * into rout from public.notif_rules where event_key = 'attendance.clock_out_reminder';
+  if in_min is not null and coalesce(rin.enabled, true) then
+    in_min := in_min + coalesce(nullif(rin.options ->> 'offset', '')::int, 0);
+    v_k := null;
+    if now_min >= in_min and now_min < in_min + 10 and not exists (select 1 from public.notif_sent where k = 'in:' || d) then v_k := 'in:' || d; v_second := false;
+    elsif now_min >= in_min + 10 and now_min < in_min + 30 and not exists (select 1 from public.notif_sent where k = 'in2:' || d) then v_k := 'in2:' || d; v_second := true;
+    end if;
+    if v_k is not null then
+      insert into public.notif_sent (k) values (v_k) on conflict do nothing;
+      recs := public.gas_sheet_data('attendance', 'Attendance');
+      create temp table if not exists scs_today_att (emp text, typ text) on commit drop;
+      delete from scs_today_att;
+      insert into scs_today_att select lower(public.gas_cell_text(r -> 1)), public.gas_cell_text(r -> 3)
+        from jsonb_array_elements(coalesce(recs, '[]'::jsonb)) r where public.gas_cell_text(r -> 2) = d;
+      insert into public.notifications (user_id, app_key, title, body, url)
+      select p.id, 'attendance',
+             case when v_second then 'Reminder: you have not clocked in yet ⏰ / এখনো হাজিরা দেননি' else 'Time to Clock IN ⏰ / হাজিরা দিন' end,
+             case when v_second then 'Office started at ' || v_in || '. Please give your attendance now. / অফিস শুরু হয়েছে ' || v_in || '-এ। এখনই হাজিরা দিন।'
+                  else 'Office starts at ' || v_in || '. Please give your attendance. / অফিস শুরু ' || v_in || '। হাজিরা দিন।' end,
+             '/apps/attendance/'
+      from public.profiles p
+      where p.status = 'active' and p.is_employee and p.employee_id is not null
+        and (p.is_super_admin or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = 'attendance'))
+        and not exists (select 1 from scs_today_att t where t.emp = lower(p.employee_id) and t.typ ilike 'clock in%')
+        and not public.scs_leave_applied(p.employee_id, d)
+        and not exists (select 1 from public.notif_prefs np where np.user_id = p.id and np.event_key = 'attendance.clock_in_reminder' and (not np.enabled or np.admin_off));
+      get diagnostics c = row_count; n := n + c;
+    end if;
+  end if;
+  if out_min is not null and coalesce(rout.enabled, true) then
+    out_min := out_min + coalesce(nullif(rout.options ->> 'offset', '')::int, 0);
+    if now_min >= out_min and now_min < out_min + 20 and not exists (select 1 from public.notif_sent where k = 'out:' || d) then
+      insert into public.notif_sent (k) values ('out:' || d) on conflict do nothing;
+      recs := public.gas_sheet_data('attendance', 'Attendance');
+      create temp table if not exists scs_today_att (emp text, typ text) on commit drop;
+      delete from scs_today_att;
+      insert into scs_today_att select lower(public.gas_cell_text(r -> 1)), public.gas_cell_text(r -> 3)
+        from jsonb_array_elements(coalesce(recs, '[]'::jsonb)) r where public.gas_cell_text(r -> 2) = d;
+      insert into public.notifications (user_id, app_key, title, body, url)
+      select p.id, 'attendance', 'Time to Clock OUT 🏁 / ক্লক আউট করুন',
+             'Office ends at ' || v_out || '. Do not forget to Clock OUT. / অফিস শেষ ' || v_out || '। ক্লক আউট দিতে ভুলবেন না।', '/apps/attendance/'
+      from public.profiles p
+      where p.status = 'active' and p.is_employee and p.employee_id is not null
+        and (p.is_super_admin or exists (select 1 from public.app_access a where a.user_id = p.id and a.app_key = 'attendance'))
+        and exists (select 1 from scs_today_att t where t.emp = lower(p.employee_id) and t.typ ilike 'clock in%')
+        and not exists (select 1 from scs_today_att t where t.emp = lower(p.employee_id) and t.typ ilike 'clock out%')
+        and not exists (select 1 from public.notif_prefs np where np.user_id = p.id and np.event_key = 'attendance.clock_out_reminder' and (not np.enabled or np.admin_off));
+      get diagnostics c = row_count; n := n + c;
+    end if;
+  end if;
+  delete from public.notif_sent where at < now() - interval '10 days';
+  if n > 0 then perform public.scs_push_kick(); end if;
+  return n;
+end $$;
+revoke execute on function public.scs_attendance_reminders() from public, anon;
+
+-- 21.3 কাজের নোটিফিকেশন (ছুটি/খরচ অনুমোদন ইত্যাদি): "এখনই খুলুন" / "পরে মনে করিয়ে দিন"
+alter table public.notifications add column if not exists task jsonb;
+create table if not exists public.notif_snooze (
+  id         bigint generated always as identity primary key,
+  user_id    uuid not null references public.profiles(id) on delete cascade,
+  notif_id   bigint,
+  app_key    text not null default 'core',
+  title      text not null,
+  url        text not null default '/',
+  task       jsonb,
+  due_at     timestamptz not null,
+  auto       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+create index if not exists notif_snooze_due on public.notif_snooze (due_at);
+alter table public.notif_snooze enable row level security;
+drop policy if exists scs_ns_read on public.notif_snooze;
+create policy scs_ns_read on public.notif_snooze for select to authenticated using (user_id = auth.uid());
+
+-- কাজটা এখনো বাকি কি না (শিটে খুঁজে দেখা যায় এমন হলে দেখে; না গেলে "বাকি" ধরে)
+create or replace function public.scs_task_pending(p_app text, p_task jsonb) returns boolean
+language plpgsql stable security definer set search_path = public as $$
+declare kc int; sc int; st text;
+begin
+  if p_task is null or coalesce(p_task ->> 'sheet', '') = '' or coalesce(p_task ->> 'key', '') = '' then return true; end if;
+  kc := coalesce((p_task ->> 'key_col')::int, 0); sc := coalesce((p_task ->> 'status_col')::int, -1);
+  select public.gas_cell_text(r -> sc) into st
+  from jsonb_array_elements(coalesce(public.gas_sheet_data(p_app, p_task ->> 'sheet'), '[]'::jsonb)) r
+  where jsonb_typeof(r) = 'array' and public.gas_cell_text(r -> kc) = p_task ->> 'key' limit 1;
+  if not found then return false; end if;            -- মুছে ফেলা হয়েছে
+  if sc < 0 then return true; end if;
+  return coalesce(st, '') = coalesce(p_task ->> 'pending', 'Pending');
+end $$;
+revoke execute on function public.scs_task_pending(text, jsonb) from public, anon, authenticated;
+
+drop function if exists public.scs_app_notify(text, text, text, text, text, uuid);
+create or replace function public.scs_app_notify(p_app text, p_event text, p_title text, p_body text, p_url text,
+                                                 p_target uuid default null, p_task jsonb default null)
+returns int language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if not public.has_app(p_app) then raise exception 'No access to this app'; end if;
+  if split_part(p_event, '.', 1) <> p_app then p_event := p_app || '.' || p_event; end if;
+  n := public.scs_notify_event(p_event, left(coalesce(p_title, ''), 200), left(coalesce(p_body, ''), 500), coalesce(nullif(p_url, ''), '/apps/' || p_app || '/'), p_target, auth.uid());
+  if n > 0 and p_task is not null then
+    update public.notifications set task = p_task where created_at = now() and app_key = p_app and task is null and title = left(coalesce(p_title, ''), 200);
+    -- কাজটা শিটে খুঁজে দেখা যায় এমন হলে: ৩ ঘণ্টা পরেও বাকি থাকলে নিজে থেকে একবার ভদ্র রিমাইন্ডার
+    if coalesce(p_task ->> 'sheet', '') <> '' then
+      insert into public.notif_snooze (user_id, notif_id, app_key, title, url, task, due_at, auto)
+      select user_id, id, app_key, title, url, task, now() + interval '3 hours', true
+      from public.notifications where created_at = now() and app_key = p_app and task is not null and title = left(coalesce(p_title, ''), 200);
+    end if;
+  end if;
+  return n;
+end $$;
+revoke execute on function public.scs_app_notify(text, text, text, text, text, uuid, jsonb) from public, anon;
+
+-- "পরে মনে করিয়ে দিন" (মিনিট: ১৫ / ৬০ / ১৮০ / কাল সকাল ইত্যাদি)
+create or replace function public.scs_notif_snooze(p_id bigint, p_minutes int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare n public.notifications; due timestamptz;
+begin
+  select * into n from public.notifications where id = p_id and user_id = auth.uid();
+  if not found then raise exception 'Notification not found'; end if;
+  due := now() + make_interval(mins => greatest(5, least(coalesce(p_minutes, 60), 10080)));
+  delete from public.notif_snooze where user_id = auth.uid() and notif_id = p_id;
+  insert into public.notif_snooze (user_id, notif_id, app_key, title, url, task, due_at)
+  values (auth.uid(), p_id, n.app_key, regexp_replace(n.title, '^🙏 [^·]*· ', ''), n.url, coalesce(n.task, '{}'::jsonb), due);
+  update public.notifications set read_at = coalesce(read_at, now()) where id = p_id;
+  return jsonb_build_object('ok', true, 'due_at', due);
+end $$;
+revoke execute on function public.scs_notif_snooze(bigint, int) from public, anon;
+
+-- সময় হলে: কাজ এখনো বাকি থাকলে ভদ্র রিমাইন্ডার (শেষ হয়ে গেলে কিছু যায় না)
+create or replace function public.scs_notif_reminders() returns int
+language plpgsql security definer set search_path = public as $$
+declare r public.notif_snooze; n int := 0; what text;
+begin
+  for r in select * from public.notif_snooze where due_at <= now() order by id limit 300 loop
+    if public.scs_task_pending(r.app_key, r.task) then
+      what := coalesce(nullif(r.task ->> 'what', ''), r.title);
+      insert into public.notifications (user_id, app_key, title, body, url, task)
+      values (r.user_id, r.app_key, '🙏 Friendly reminder · ' || r.title,
+        'This is still waiting for you: ' || what || '. Please open it and approve when you have a moment — thank you! / এটা এখনো আপনার অপেক্ষায় আছে। সময় পেলে একটু খুলে অনুমোদন করে দিন — ধন্যবাদ!',
+        r.url, r.task);
+      n := n + 1;
+    end if;
+    delete from public.notif_snooze where id = r.id;
+  end loop;
+  if n > 0 then perform public.scs_push_kick(); end if;
+  return n;
+end $$;
+revoke execute on function public.scs_notif_reminders() from public, anon, authenticated;
+
+insert into public.notif_rules (event_key, app_key, label, label_bn, enabled, audience, options, sort_order) values
+  ('chemical-order.order_changed', 'chemical-order', 'Order edited / deleted (to app admins)', 'অর্ডার এডিট / ডিলিট (অ্যাপের Admin কে)', true, 'app_admins', '{}', 11)
+on conflict (event_key) do update set app_key = excluded.app_key, label = excluded.label, label_bn = excluded.label_bn, sort_order = excluded.sort_order;
+
+-- 21.4 ব্যাকআপ · রিস্টোর · রিসেট — সব অ্যাপে একই ব্যবস্থা (scope = অ্যাপের key, অথবা '*' = সব অ্যাপ + সিস্টেম)
+--  অটো ব্যাকআপ: sys_settings 'bk:<scope>' = { on, n, unit (m/h/d), skip (পরিবর্তন না থাকলে বাদ), keep, ... }
+--  প্রতি মিনিটে scs_backup_tick() দেখে কোনটার সময় হয়েছে -> Edge Function (scs-api, fn=backup_drive)
+--  টুকরো টুকরো করে Google Drive এ পাঠায় (ফাইল যত বড়ই হোক)
+create table if not exists public.sys_backup_runs (
+  id     bigint generated always as identity primary key,
+  scope  text not null,
+  at     timestamptz not null default now(),
+  kind   text not null default 'auto',
+  ok     boolean,
+  file   text,
+  size   bigint,
+  error  text,
+  actor  uuid
+);
+create index if not exists sys_backup_runs_scope on public.sys_backup_runs (scope, id desc);
+alter table public.sys_backup_runs enable row level security;
+drop policy if exists scs_bkr_read on public.sys_backup_runs;
+create policy scs_bkr_read on public.sys_backup_runs for select to authenticated
+  using (public.is_super_admin() or (scope <> '*' and public.has_app(scope, 'admin')));
+
+create or replace function public.scs_bk_can(p_scope text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select auth.uid() is null or public.is_super_admin() or (coalesce(p_scope, '*') <> '*' and public.has_app(p_scope, 'admin'));
+$$;
+
+-- ডাটা শেষ কখন বদলেছে (এটা না বদলালে "পরিবর্তন না থাকলে ব্যাকআপ নয়")
+create or replace function public.scs_backup_sig(p_scope text) returns text
+language sql stable security definer set search_path = public as $$
+  select case when coalesce(p_scope, '*') = '*' then
+      coalesce((select max(id)::text from public.audit_log), '0') || '|' || coalesce((select max(updated_at)::text from public.gas_versions), '') || '|' ||
+      coalesce((select count(*) || ':' || coalesce(max(updated_at)::text, '') from public.gas_files), '')
+    else
+      coalesce((select count(*) || ':' || coalesce(max(updated_at)::text, '') from public.gas_versions where app_key = p_scope), '') || '|' ||
+      coalesce((select count(*) || ':' || coalesce(max(updated_at)::text, '') from public.gas_files where app_key = p_scope), '') || '|' ||
+      coalesce((select count(*) || ':' || coalesce(max(updated_at)::text, '') from public.gas_props where app_key = p_scope and scope = 'script'), '')
+  end;
+$$;
+revoke execute on function public.scs_backup_sig(text) from public, anon;
+
+create or replace function public.scs_backup_info(p_scope text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare cfg jsonb; drv jsonb; mk jsonb; runs jsonb; sheets jsonb;
+begin
+  if not public.scs_bk_can(p_scope) then raise exception 'Admin access required for this app'; end if;
+  select value into cfg from public.sys_settings where key = 'bk:' || p_scope;
+  select value into drv from public.sys_settings where key = 'backup';
+  select value into mk from public.sys_settings where key = 'bkmark:' || p_scope;
+  select coalesce(jsonb_agg(x order by x.id desc), '[]'::jsonb) into runs from (
+    select id, at, kind, ok, file, size, error from public.sys_backup_runs where scope = p_scope order by id desc limit 12) x;
+  if p_scope <> '*' then
+    select coalesce(jsonb_agg(jsonb_build_object('name', name, 'rows', case when chunks is null then jsonb_array_length(data) else -1 end) order by idx, name), '[]'::jsonb)
+      into sheets from public.gas_sheets where app_key = p_scope;
+  end if;
+  return jsonb_build_object('cfg', coalesce(cfg, '{}'::jsonb), 'sig', public.scs_backup_sig(p_scope), 'mark', mk, 'runs', runs, 'sheets', coalesce(sheets, '[]'::jsonb),
+    'drive', coalesce(drv ->> 'scriptUrl', '') <> '' and coalesce(drv ->> 'folderId', '') <> '', 'driveFolder', coalesce(drv ->> 'folderUrl', ''),
+    'now', now(), 'super', public.is_super_admin());
+end $$;
+revoke execute on function public.scs_backup_info(text) from public, anon;
+
+create or replace function public.scs_backup_cfg_save(p_scope text, p_cfg jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare cur jsonb; n int; u text;
+begin
+  if not public.scs_bk_can(p_scope) or auth.uid() is null then raise exception 'Admin access required for this app'; end if;
+  select value into cur from public.sys_settings where key = 'bk:' || p_scope;
+  u := coalesce(p_cfg ->> 'unit', 'd'); if u not in ('m', 'h', 'd') then u := 'd'; end if;
+  n := greatest(1, least(coalesce(nullif(p_cfg ->> 'n', '')::int, 1), case u when 'm' then 1440 when 'h' then 720 else 365 end));
+  if u = 'm' and n < 5 then n := 5; end if;      -- সর্বনিম্ন ৫ মিনিট
+  cur := coalesce(cur, '{}'::jsonb) || jsonb_build_object('on', coalesce((p_cfg ->> 'on')::boolean, false), 'n', n, 'unit', u,
+    'skip', coalesce((p_cfg ->> 'skip')::boolean, true), 'keep', greatest(0, least(coalesce(nullif(p_cfg ->> 'keep', '')::int, 30), 1000)));
+  insert into public.sys_settings (key, value, updated_at, updated_by) values ('bk:' || p_scope, cur, now(), auth.uid())
+  on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by;
+  return cur;
+end $$;
+revoke execute on function public.scs_backup_cfg_save(text, jsonb) from public, anon;
+
+-- ব্রাউজারে লাইফটাইম ব্যাকআপ পুরো ডাউনলোড হলে: রিসেটের অনুমতি ১০ মিনিট (তার মধ্যে ডাটা না বদলালে)
+create or replace function public.scs_backup_mark(p_scope text, p_kind text, p_file text, p_size bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare m jsonb;
+begin
+  if not public.scs_bk_can(p_scope) or auth.uid() is null then raise exception 'Admin access required for this app'; end if;
+  insert into public.sys_backup_runs (scope, kind, ok, file, size, actor) values (p_scope, coalesce(p_kind, 'download'), true, p_file, p_size, auth.uid());
+  m := jsonb_build_object('at', now(), 'sig', public.scs_backup_sig(p_scope), 'by', auth.uid(), 'file', p_file);
+  insert into public.sys_settings (key, value, updated_at, updated_by) values ('bkmark:' || p_scope, m, now(), auth.uid())
+  on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by;
+  if p_scope = '*' then
+    insert into public.sys_settings (key, value, updated_at, updated_by) values ('last_full_backup', to_jsonb(now()), now(), auth.uid())
+    on conflict (key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by;
+  end if;
+  return m;
+end $$;
+revoke execute on function public.scs_backup_mark(text, text, text, bigint) from public, anon;
+
+-- সব অ্যাপের ব্যাকআপে টেবিলগুলো (অ্যাপের শিট বাদে — সেগুলো অ্যাপ ধরে আলাদা আসে)
+create or replace function public.scs_backup_tables() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare r record; out jsonb := '[]'::jsonb; c bigint;
+begin
+  if auth.uid() is not null and not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  for r in select tablename from pg_tables where schemaname = 'public'
+      and tablename <> all (public.scs_backup_excluded() || array['gas_sheets', 'gas_chunks', 'gas_props', 'gas_files', 'gas_versions', 'gas_locks', 'notif_snooze', 'sys_backup_runs'])
+      order by tablename loop
+    execute format('select count(*) from public.%I', r.tablename) into c;
+    out := out || jsonb_build_array(jsonb_build_object('t', r.tablename, 'n', c));
+  end loop;
+  return out;
+end $$;
+revoke execute on function public.scs_backup_tables() from public, anon;
+create or replace function public.scs_backup_table_page(p_table text, p_offset int, p_limit int) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare v jsonb;
+begin
+  if auth.uid() is not null and not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  if not exists (select 1 from jsonb_array_elements(public.scs_backup_tables()) x where x ->> 't' = p_table) then raise exception 'Not a backup table: %', p_table; end if;
+  execute format('select coalesce(jsonb_agg(to_jsonb(t)), ''[]''::jsonb) from (select * from public.%I order by 1 offset $1 limit $2) t', p_table)
+    into v using greatest(0, p_offset), least(greatest(1, p_limit), 5000);
+  return v;
+end $$;
+revoke execute on function public.scs_backup_table_page(text, int, int) from public, anon;
+
+-- রিস্টোর: একটা শিট বসানো (টুকরো বা পুরো ডাটা) — ভার্সন বাড়ে, খোলা অ্যাপ নিজে থেকে নতুন ডাটা নেয়
+create or replace function public.gas_restore_sheet(p_app text, p_sheet jsonb) returns bigint
+language plpgsql security definer set search_path = public as $$
+declare ch text[]; v bigint; nm text := p_sheet ->> 'name';
+begin
+  if not public.scs_bk_can(p_app) or p_app = '*' then raise exception 'Admin access required for this app'; end if;
+  if coalesce(nm, '') = '' then raise exception 'Sheet name missing'; end if;
+  if jsonb_typeof(p_sheet -> 'chunks') = 'array' then
+    ch := array(select jsonb_array_elements_text(p_sheet -> 'chunks'));
+    if exists (select 1 from unnest(ch) as x(hh) where not exists (select 1 from public.gas_chunks g where g.app_key = p_app and g.name = nm and g.h = x.hh)) then
+      raise exception 'A part of sheet % did not upload — try again', nm;
+    end if;
+  end if;
+  insert into public.gas_sheets (app_key, name, idx, data, meta, version, updated_by, chunks)
+  values (p_app, nm, coalesce((p_sheet ->> 'idx')::int, 0), case when ch is null then coalesce(p_sheet -> 'data', '[]'::jsonb) else '[]'::jsonb end,
+          coalesce(p_sheet -> 'meta', '{}'::jsonb), 1, auth.uid(), ch)
+  on conflict (app_key, name) do update set data = excluded.data, chunks = excluded.chunks, meta = excluded.meta, idx = excluded.idx,
+    version = public.gas_sheets.version + 1, updated_at = now(), updated_by = excluded.updated_by
+  returning version into v;
+  perform public.gas_chunks_gc(p_app, nm);
+  insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (p_app, nm, v, now(), auth.uid())
+  on conflict (app_key, name) do update set version = excluded.version, updated_at = now(), updated_by = excluded.updated_by;
+  return v;
+end $$;
+revoke execute on function public.gas_restore_sheet(text, jsonb) from public, anon;
+
+-- রিস্টোর শেষ: (সব রিস্টোরে) ব্যাকআপে নেই এমন শিট মোছা, সেটিং বসানো (পিন/গোপন কী বদলায় না), লগ
+create or replace function public.gas_restore_finish(p_app text, p_names text[], p_full boolean, p_props jsonb, p_note text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p jsonb; nd int := 0; np int := 0; sec text := '(pin|pass|secret|token|api_?key|apikey|hash|otp)';
+begin
+  if not public.scs_bk_can(p_app) or p_app = '*' then raise exception 'Admin access required for this app'; end if;
+  if p_full then
+    update public.gas_versions set version = version + 1, updated_at = now() where app_key = p_app and name <> all (coalesce(p_names, '{}'::text[])) and name <> '#props';
+    delete from public.gas_chunks where app_key = p_app and name <> all (coalesce(p_names, '{}'::text[]));
+    delete from public.gas_sheets where app_key = p_app and name <> all (coalesce(p_names, '{}'::text[]));
+    get diagnostics nd = row_count;
+  end if;
+  if jsonb_typeof(p_props) = 'array' then
+    if p_full then delete from public.gas_props where app_key = p_app and scope = 'script' and key !~* sec; end if;
+    for p in select * from jsonb_array_elements(p_props) loop
+      continue when coalesce(p ->> 'key', '') = '' or (p ->> 'key') ~* sec;
+      insert into public.gas_props (app_key, scope, key, value, updated_at, updated_by) values (p_app, 'script', p ->> 'key', p ->> 'value', now(), auth.uid())
+      on conflict (app_key, scope, key) do update set value = excluded.value, updated_at = now(), updated_by = excluded.updated_by;
+      np := np + 1;
+    end loop;
+    insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (p_app, '#props', 1, now(), auth.uid())
+    on conflict (app_key, name) do update set version = public.gas_versions.version + 1, updated_at = now(), updated_by = auth.uid();
+  end if;
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  select p_app, 'backup', 'Backup', 'RESTORE', 'Edit', null, jsonb_build_object('note', left(coalesce(p_note, ''), 300), 'sheets', coalesce(array_length(p_names, 1), 0), 'settings', np, 'full', p_full),
+         auth.uid(), pr.email, pr.full_name from public.profiles pr where pr.id = auth.uid();
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor) values (p_app, 'restore', true, left(coalesce(p_note, ''), 200), auth.uid());
+  return jsonb_build_object('ok', true, 'dropped', nd, 'settings', np);
+end $$;
+revoke execute on function public.gas_restore_finish(text, text[], boolean, jsonb, text) from public, anon;
+
+-- একটা অ্যাপের রিসেট: Admin + অ্যাপের Admin পিন + "RESET" লেখা + গত ১০ মিনিটে লাইফটাইম ব্যাকআপ (তারপর ডাটা বদলায়নি)
+create or replace function public.scs_app_reset(p_app text, p_pin text, p_phrase text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare mk jsonb; pin text; paths jsonb; ns int; sec text := '(pin|pass|secret|token|api_?key|apikey|hash|otp)';
+begin
+  if p_app = '*' or not public.scs_bk_can(p_app) or auth.uid() is null then raise exception 'Admin access required for this app'; end if;
+  if coalesce(p_phrase, '') <> 'RESET' then raise exception 'Type RESET to confirm. / নিশ্চিত করতে RESET লিখুন।'; end if;
+  select value into mk from public.sys_settings where key = 'bkmark:' || p_app;
+  if mk is null or (mk ->> 'at')::timestamptz < now() - interval '10 minutes' then
+    raise exception 'Reset expired: take a LIFETIME backup again (reset is open for 10 minutes after it). / রিসেটের সময় শেষ: আবার লাইফটাইম ব্যাকআপ নিন (ব্যাকআপের পর ১০ মিনিট রিসেট করা যায়)।';
+  end if;
+  -- শিট আর ফাইল বদলেছে কি না (সেটিং/অনলাইন-অবস্থার ছোট লেখা ধরা হয় না)
+  if split_part(coalesce(mk ->> 'sig', ''), '|', 1) || '|' || split_part(coalesce(mk ->> 'sig', ''), '|', 2)
+     <> split_part(public.scs_backup_sig(p_app), '|', 1) || '|' || split_part(public.scs_backup_sig(p_app), '|', 2) then
+    raise exception 'Data changed after the backup — take the backup again. / ব্যাকআপের পর ডাটা বদলেছে — আবার ব্যাকআপ নিন।';
+  end if;
+  select ap.pin into pin from public.app_pins ap where ap.app_key = p_app;
+  if coalesce(pin, '') = '' then raise exception 'Set this app''s admin PIN first (Admin Console > Apps & admin PINs). / আগে Admin Console এ অ্যাপের অ্যাডমিন পিন দিন।'; end if;
+  if coalesce(p_pin, '') <> pin then perform pg_sleep(0.8); raise exception 'Wrong PIN. / পিন ভুল।'; end if;
+
+  select coalesce(jsonb_agg(path), '[]'::jsonb) into paths from public.gas_files where app_key = p_app and coalesce(path, '') <> '';
+  update public.gas_versions set version = version + 1, updated_at = now(), updated_by = auth.uid() where app_key = p_app;
+  delete from public.gas_chunks where app_key = p_app;
+  delete from public.gas_sheets where app_key = p_app;
+  get diagnostics ns = row_count;
+  delete from public.gas_props where app_key = p_app and key !~* sec;
+  delete from public.gas_files where app_key = p_app;
+  delete from public.sys_settings where key = 'bkmark:' || p_app;
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  select p_app, 'backup', 'Backup', 'FULL RESET', 'Delete', jsonb_build_object('sheets', ns, 'files', jsonb_array_length(paths)), null, auth.uid(), pr.email, pr.full_name
+  from public.profiles pr where pr.id = auth.uid();
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor) values (p_app, 'reset', true, ns || ' sheets', auth.uid());
+  return jsonb_build_object('ok', true, 'sheets', ns, 'paths', paths);
+end $$;
+revoke execute on function public.scs_app_reset(text, text, text) from public, anon;
+
+-- সব অ্যাপের রিসেট: আগের মতো ইমেইল কোড + লেখা, কিন্তু ব্যাকআপের পর ১০ মিনিটের মধ্যে (আর টুকরোও মোছে)
+create or replace function public.scs_reset_all(p_code text, p_phrase text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare s text; j jsonb; last_bk timestamptz; t text; n int; res jsonb := '{}'::jsonb;
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  if coalesce(p_phrase, '') <> 'ERASE ALL DATA' then raise exception 'Type the confirmation text exactly: ERASE ALL DATA'; end if;
+  select (value #>> '{}')::timestamptz into last_bk from public.sys_settings where key = 'last_full_backup';
+  if last_bk is null or last_bk < now() - interval '10 minutes' then
+    raise exception 'Reset expired: take a LIFETIME backup again (reset is open for 10 minutes after it). / রিসেটের সময় শেষ: আবার লাইফটাইম ব্যাকআপ নিন (ব্যাকআপের পর ১০ মিনিট)।';
+  end if;
+  select value into s from public.sys_secrets where key = 'reset_code' for update;
+  if s is null then raise exception 'Request the email code first. / আগে ইমেইলে কোড নিন।'; end if;
+  j := s::jsonb;
+  if (j ->> 'exp')::bigint < (extract(epoch from now()) * 1000)::bigint then
+    delete from public.sys_secrets where key = 'reset_code';
+    raise exception 'The code has expired. Request a new one. / কোডের মেয়াদ শেষ, নতুন কোড নিন।';
+  end if;
+  if coalesce((j ->> 'tries')::int, 0) >= 5 then
+    delete from public.sys_secrets where key = 'reset_code';
+    raise exception 'Too many wrong codes. Request a new one. / অনেকবার ভুল কোড, নতুন কোড নিন।';
+  end if;
+  if encode(extensions.digest('scs-reset|' || coalesce(trim(p_code), ''), 'sha256'), 'hex') <> j ->> 'hash' then
+    update public.sys_secrets set value = jsonb_set(j, '{tries}', to_jsonb(coalesce((j ->> 'tries')::int, 0) + 1))::text where key = 'reset_code';
+    return jsonb_build_object('ok', false, 'error', 'Wrong code. / ভুল কোড।');
+  end if;
+  delete from public.sys_secrets where key = 'reset_code';
+  perform set_config('scs.restoring', '1', true);
+  update public.gas_versions set version = version + 1, updated_at = now();
+  foreach t in array array['gas_chunks', 'gas_sheets', 'gas_props', 'gas_files', 'gas_locks',
+    'chem_orders', 'chem_products', 'chem_sellers', 'chem_settings', 'att_records', 'att_employees', 'att_settings', 'att_monthly_summary',
+    'mr_month_data', 'mr_settings', 'leave_applications', 'leave_employees', 'leave_settings', 'leave_signatures',
+    'notifications', 'notif_sent', 'notif_snooze'] loop
+    if to_regclass('public.' || t) is not null then
+      if t = 'gas_props' then execute 'delete from public.gas_props where key !~* ''(pin|pass|secret|token|api_?key|apikey|hash|otp)''';
+      else execute format('delete from public.%I where true', t); end if;
+      get diagnostics n = row_count;
+      res := res || jsonb_build_object(t, n);
+    end if;
+  end loop;
+  perform set_config('scs.restoring', '0', true);
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, changed_fields, actor_id, actor_email, actor_name)
+  select 'core', 'all', 'System', 'FULL RESET', 'Delete', res, null, null, auth.uid(), p.email, p.full_name from public.profiles p where p.id = auth.uid();
+  delete from public.sys_settings where key in ('last_full_backup', 'bkmark:*');
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor) values ('*', 'reset', true, 'all apps', auth.uid());
+  return jsonb_build_object('ok', true, 'deleted', res);
+end $$;
+revoke execute on function public.scs_reset_all(text, text) from public, anon;
+
+-- Google Drive এ পাঠানো (Edge Function কে ডাকা) — একটা scope এর জন্য
+create or replace function public.scs_backup_dispatch(p_scope text, p_kind text) returns bigint
+language plpgsql security definer set search_path = public, extensions as $$
+declare api jsonb; k text; rid bigint;
+begin
+  select value into api from public.sys_settings where key = 'api';
+  if coalesce(api ->> 'url', '') = '' then raise exception 'Open SCS Management once as Super Admin (it saves the server address), then try again.'; end if;
+  select value into k from public.sys_secrets where key = 'cron_key';
+  select net.http_post(url := (api ->> 'url') || '?fn=backup_drive',
+    body := jsonb_build_object('cronKey', coalesce(k, ''), 'scope', p_scope, 'kind', coalesce(p_kind, 'auto')),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', coalesce(api ->> 'anon', ''))
+               || case when coalesce(api ->> 'anon', '') like 'eyJ%' then jsonb_build_object('Authorization', 'Bearer ' || (api ->> 'anon')) else '{}'::jsonb end,
+    timeout_milliseconds := 5000) into rid;
+  return rid;
+end $$;
+revoke execute on function public.scs_backup_dispatch(text, text) from public, anon, authenticated;
+
+create or replace function public.scs_backup_drive_now(p_scope text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare drv jsonb;
+begin
+  if not public.scs_bk_can(p_scope) or auth.uid() is null then raise exception 'Admin access required for this app'; end if;
+  select value into drv from public.sys_settings where key = 'backup';
+  if coalesce(drv ->> 'scriptUrl', '') = '' or coalesce(drv ->> 'folderId', '') = '' then
+    raise exception 'Google Drive is not connected yet (Super Admin: Admin Console > Backup > Google Drive connection). / Google Drive এখনো যুক্ত হয়নি।';
+  end if;
+  return jsonb_build_object('request', public.scs_backup_dispatch(p_scope, 'manual'));
+end $$;
+revoke execute on function public.scs_backup_drive_now(text) from public, anon;
+
+-- প্রতি মিনিটে: কোন অ্যাপের অটো ব্যাকআপের সময় হয়েছে (পরিবর্তন না থাকলে, "skip" চালু থাকলে, বাদ)
+create or replace function public.scs_backup_tick() returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare r record; c jsonb; every interval; sg text; n int := 0; drv jsonb;
+begin
+  select value into drv from public.sys_settings where key = 'backup';
+  if coalesce(drv ->> 'scriptUrl', '') = '' or coalesce(drv ->> 'folderId', '') = '' then return 0; end if;
+  for r in select key, value from public.sys_settings where key like 'bk:%' loop
+    c := r.value;
+    continue when not coalesce((c ->> 'on')::boolean, false);
+    every := case c ->> 'unit' when 'm' then make_interval(mins => greatest(5, coalesce((c ->> 'n')::int, 60)))
+                               when 'h' then make_interval(hours => greatest(1, coalesce((c ->> 'n')::int, 1)))
+                               else make_interval(days => greatest(1, coalesce((c ->> 'n')::int, 1))) end;
+    continue when (c ->> 'last_try') is not null and (c ->> 'last_try')::timestamptz + every - interval '20 seconds' > now();
+    sg := public.scs_backup_sig(substr(r.key, 4));
+    if coalesce((c ->> 'skip')::boolean, true) and sg = coalesce(c ->> 'last_sig', '') then
+      update public.sys_settings set value = value || jsonb_build_object('last_try', now(), 'last_skip', now()) where key = r.key;
+      continue;
+    end if;
+    begin
+      perform public.scs_backup_dispatch(substr(r.key, 4), 'auto');
+      update public.sys_settings set value = value || jsonb_build_object('last_try', now()) where key = r.key;
+      n := n + 1;
+    exception when others then
+      update public.sys_settings set value = value || jsonb_build_object('last_try', now(), 'last_err', sqlerrm) where key = r.key;
+    end;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.scs_backup_tick() from public, anon, authenticated;
+
+-- পুরনো "সব অ্যাপ" অটো ব্যাকআপ (একটা বিশাল JSON) বন্ধ করে নতুন ব্যবস্থায় আনা; প্রতি মিনিটের কাজ চালু
+do $$
+declare c jsonb; iv text;
+begin
+  select value into c from public.sys_settings where key = 'backup';
+  iv := coalesce(c ->> 'interval', 'off');
+  if iv <> 'off' and not exists (select 1 from public.sys_settings where key = 'bk:*') then
+    insert into public.sys_settings (key, value) values ('bk:*', jsonb_build_object('on', true, 'skip', true,
+      'keep', coalesce(nullif(c ->> 'keep', '')::int, 30),
+      'n', case iv when '1m' then 5 when '5m' then 5 when '15m' then 15 when '30m' then 30 when '6h' then 6 when '12h' then 12 when '1w' then 7 else 1 end,
+      'unit', case when iv like '%m' then 'm' when iv like '%h' then 'h' else 'd' end));
+  end if;
+  begin perform cron.unschedule('scs-backup'); exception when others then null; end;
+  begin perform cron.unschedule('scs-every-minute'); exception when others then null; end;
+  begin
+    perform cron.schedule('scs-every-minute', '* * * * *', 'select public.scs_backup_tick(); select public.scs_notif_reminders();');
+  exception when others then raise notice 'Every-minute job not scheduled (enable pg_cron): %', sqlerrm;
+  end;
+end $$;
+
+create or replace function public.scs_backup_excluded() returns text[]
+language sql immutable as $$
+  select array['sys_secrets','chem_secrets','password_reset_codes','sms_codes','push_subscriptions','notifications','sys_backup_log','notif_sent','gas_locks','notif_snooze','sys_backup_runs'];
+$$;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 15; $$;
+
+-- =====================================================================
+--  22. v16: অটো কালেকশন — অ্যাপ থেকে অ্যাপে লেখার অনুমতি
+--   Projects -> Collection (প্রজেক্টের কালেকশন "Project Bill / One-time Project Collection" এ যায়)
+--   Collection -> Projects (Collection এ টাকা এডিট করলে প্রজেক্টেও বদলায়)
+--   Monthly Report -> Collection (কেমিক্যাল সেলসের কালেকশন "Chemical Sales Collection" এ যায়)
+-- =====================================================================
+insert into public.gas_links (from_app, to_app, can_write, note) values
+  ('projects',       'collection', true, 'Project collections go to SCS Collection automatically'),
+  ('collection',     'projects',   true, 'Amount edits in SCS Collection update the project collection'),
+  ('monthly-report', 'collection', true, 'Chemical sales collections go to SCS Collection automatically')
+on conflict (from_app, to_app) do update set can_write = excluded.can_write, note = excluded.note;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 16; $$;
+
+-- =====================================================================
+--  23. v17: সব অ্যাপ একসাথে রিসেট (অ্যাকাউন্টের পাসওয়ার্ড দিয়ে) · অ্যাক্টিভিটি লগ থেকে ফেরানো ·
+--      সংবেদনশীল লগ শুধু Admin দেখে · পুরনো লগ নিজে থেকে মোছা
+-- =====================================================================
+
+-- সব অ্যাপের ডাটা মোছার আসল কাজ (ভেতরের, সরাসরি ডাকা যায় না)
+create or replace function public.scs_reset_all_do() returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare t text; n int; res jsonb := '{}'::jsonb;
+begin
+  perform set_config('scs.restoring', '1', true);
+  update public.gas_versions set version = version + 1, updated_at = now();
+  foreach t in array array['gas_chunks', 'gas_sheets', 'gas_props', 'gas_files', 'gas_locks',
+    'chem_orders', 'chem_products', 'chem_sellers', 'chem_settings', 'att_records', 'att_employees', 'att_settings', 'att_monthly_summary',
+    'mr_month_data', 'mr_settings', 'leave_applications', 'leave_employees', 'leave_settings', 'leave_signatures',
+    'notifications', 'notif_sent', 'notif_snooze'] loop
+    if to_regclass('public.' || t) is not null then
+      if t = 'gas_props' then execute 'delete from public.gas_props where key !~* ''(pin|pass|secret|token|api_?key|apikey|hash|otp)''';
+      else execute format('delete from public.%I where true', t); end if;
+      get diagnostics n = row_count;
+      res := res || jsonb_build_object(t, n);
+    end if;
+  end loop;
+  perform set_config('scs.restoring', '0', true);
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, changed_fields, actor_id, actor_email, actor_name)
+  select 'core', 'all', 'System', 'FULL RESET', 'Delete', res, null, null, auth.uid(), p.email, p.full_name from public.profiles p where p.id = auth.uid();
+  delete from public.sys_settings where key = 'last_full_backup' or key like 'bkmark:%';
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor) values ('*', 'reset', true, 'all apps', auth.uid());
+  return jsonb_build_object('ok', true, 'deleted', res);
+end $$;
+revoke execute on function public.scs_reset_all_do() from public, anon, authenticated;
+
+-- সব অ্যাপ রিসেট: Super Admin + নিজের অ্যাকাউন্টের পাসওয়ার্ড + "ERASE ALL DATA" + ১০ মিনিটের মধ্যে নেওয়া লাইফটাইম ব্যাকআপ
+-- (ইমেইল সেটআপ লাগে না)
+create or replace function public.scs_reset_all_pw(p_password text, p_phrase text) returns jsonb
+language plpgsql security definer set search_path = public, extensions, auth as $$
+declare enc text; last_bk timestamptz; k text := 'resetpw:' || coalesce(auth.uid()::text, ''); tries int;
+begin
+  if not public.is_super_admin() then raise exception 'Only the Super Admin can reset all apps. / শুধু Super Admin সব অ্যাপ রিসেট করতে পারেন।'; end if;
+  if coalesce(p_phrase, '') <> 'ERASE ALL DATA' then raise exception 'Type exactly: ERASE ALL DATA / ঠিক এভাবে লিখুন: ERASE ALL DATA'; end if;
+  select (value #>> '{}')::timestamptz into last_bk from public.sys_settings where key = 'last_full_backup';
+  if last_bk is null or last_bk < now() - interval '10 minutes' then
+    raise exception 'Take the full backup first (reset stays open 10 minutes after it). / আগে পুরো ব্যাকআপ নিন (ব্যাকআপের পর ১০ মিনিট রিসেট করা যায়)।';
+  end if;
+  select coalesce((value #>> '{}')::int, 0) into tries from public.sys_settings where key = k;
+  if coalesce(tries, 0) >= 5 then raise exception 'Too many wrong passwords. Take the backup again and retry. / অনেকবার ভুল পাসওয়ার্ড — আবার ব্যাকআপ নিয়ে চেষ্টা করুন।'; end if;
+  select encrypted_password into enc from auth.users where id = auth.uid();
+  if enc is null or enc = '' or extensions.crypt(coalesce(p_password, ''), enc) <> enc then
+    insert into public.sys_settings (key, value) values (k, to_jsonb(coalesce(tries, 0) + 1))
+    on conflict (key) do update set value = to_jsonb(coalesce(tries, 0) + 1);
+    return jsonb_build_object('ok', false, 'error', 'Wrong password. / পাসওয়ার্ড ভুল।');
+  end if;
+  delete from public.sys_settings where key = k;
+  return public.scs_reset_all_do();
+end $$;
+revoke execute on function public.scs_reset_all_pw(text, text) from public, anon;
+grant execute on function public.scs_reset_all_pw(text, text) to authenticated;
+-- ভুল পাসওয়ার্ডের গোনা নতুন ব্যাকআপ নিলে আবার শূন্য
+create or replace function public.scs_resetpw_clear() returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if new.key = 'last_full_backup' then delete from public.sys_settings where key like 'resetpw:%'; end if;
+  return new;
+end $$;
+drop trigger if exists scs_resetpw_clear on public.sys_settings;
+create trigger scs_resetpw_clear after insert or update on public.sys_settings for each row execute function public.scs_resetpw_clear();
+
+-- অ্যাক্টিভিটি লগ: ফেরানো হয়েছে কি না
+alter table public.audit_log add column if not exists undone_at timestamptz;
+alter table public.audit_log add column if not exists undone_by uuid;
+
+-- ইঞ্জিনের অ্যাপে (শিট) একটা পরিবর্তন ফেরানো:
+--   Delete -> রো টা আবার আসে · Edit -> আগের মান ফেরে · Add -> নতুন রো টা সরে যায়
+-- কে পারে: Super Admin, অ্যাপের Admin, অথবা যিনি পরিবর্তনটা করেছিলেন
+create or replace function public.scs_audit_undo(p_id bigint) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare a public.audit_log; sh text; k int; ref text; raw jsonb; uid uuid := auth.uid();
+  s public.gas_sheets; ch text[]; cd jsonb; ci int; j int; m int; off int := 0; fc int; fj int; lastc int;
+  d jsonb; v bigint; h2 text; v_email text; v_name text; meta jsonb;
+begin
+  select * into a from public.audit_log where id = p_id;
+  if a.id is null then raise exception 'Log entry not found. / লগ পাওয়া যায়নি।'; end if;
+  if not (public.is_super_admin() or public.has_app(a.app_key, 'admin') or (a.actor_id = uid and public.has_app(a.app_key))) then
+    raise exception 'Only the app Admin or the person who made this change can restore it. / শুধু অ্যাপের Admin বা যিনি পরিবর্তন করেছেন তিনি ফেরাতে পারবেন।';
+  end if;
+  if a.undone_at is not null then raise exception 'Already restored. / আগেই ফেরানো হয়েছে।'; end if;
+  if a.table_name not like 'sheet:%' or a.action not in ('Add', 'Edit', 'Delete') then raise exception 'This entry cannot be restored. / এই লগ থেকে ফেরানো যায় না।'; end if;
+  sh := substr(a.table_name, 7);
+  meta := coalesce(a.old_data, a.new_data);
+  if meta is null or not (meta ? '__key') then raise exception 'This is an older entry without the full row — it cannot be restored. / পুরনো লগ, পুরো রো রাখা নেই — ফেরানো যাবে না।'; end if;
+  k := (meta ->> '__key')::int;
+  ref := rtrim(coalesce(a.record_ref, ''), '′');
+  if a.action in ('Edit', 'Delete') then
+    raw := a.old_data -> '__row';
+    if raw is null then raise exception 'The full row was not saved (too large). / পুরো রো রাখা নেই (খুব বড়)।'; end if;
+  end if;
+  select * into s from public.gas_sheets where app_key = a.app_key and name = sh for update;
+  if s.app_key is null then raise exception 'Sheet not found: %', sh; end if;
+  ch := s.chunks;
+
+  if ch is null or cardinality(ch) = 0 then
+    -- ছোট শিট: data তেই সব রো
+    d := s.data; m := jsonb_array_length(d);
+    for j in 1 .. m - 1 loop
+      if ref !~ '^#' and ((d -> j -> k ->> '$d') = ref or trim(d -> j -> k #>> '{}') = ref) then fj := j; exit; end if;
+    end loop;
+    if a.action = 'Delete' then
+      if fj is not null then raise exception 'This row is already there. / রো টা আগেই আছে।'; end if;
+      d := d || jsonb_build_array(raw);
+    elsif a.action = 'Edit' then
+      if fj is null then raise exception 'The row was not found (maybe deleted later). / রো পাওয়া যায়নি (পরে হয়তো মুছে গেছে)।'; end if;
+      d := jsonb_set(d, array[fj::text], raw);
+    else
+      if fj is null then raise exception 'The row is not there any more. / রো টা আর নেই।'; end if;
+      raw := d -> fj; d := d - fj;
+    end if;
+    update public.gas_sheets set data = d, version = version + 1, updated_at = now(), updated_by = uid
+      where app_key = a.app_key and name = sh returning version into v;
+  else
+    -- বড় শিট (টুকরো): শুধু যে টুকরোয় রো আছে সেটা নতুন নামে বদলায়
+    lastc := cardinality(ch);
+    for ci in 1 .. lastc loop
+      select data into cd from public.gas_chunks where app_key = a.app_key and name = sh and h = ch[ci];
+      m := coalesce(jsonb_array_length(cd), 0);
+      for j in 0 .. m - 1 loop
+        if off + j > 0 and ref !~ '^#' and ((cd -> j -> k ->> '$d') = ref or trim(cd -> j -> k #>> '{}') = ref) then fc := ci; fj := j; exit; end if;
+      end loop;
+      exit when fc is not null;
+      off := off + m;
+    end loop;
+    if a.action = 'Delete' then
+      if fc is not null then raise exception 'This row is already there. / রো টা আগেই আছে।'; end if;
+      fc := lastc; select data into cd from public.gas_chunks where app_key = a.app_key and name = sh and h = ch[fc];
+      cd := coalesce(cd, '[]'::jsonb) || jsonb_build_array(raw);
+    else
+      if fc is null then raise exception 'The row was not found. / রো পাওয়া যায়নি।'; end if;
+      select data into cd from public.gas_chunks where app_key = a.app_key and name = sh and h = ch[fc];
+      if a.action = 'Edit' then cd := jsonb_set(cd, array[fj::text], raw); else raw := cd -> fj; cd := cd - fj; end if;
+    end if;
+    h2 := 'u' || substr(md5(random()::text || clock_timestamp()::text), 1, 15) || jsonb_array_length(cd)::text;
+    insert into public.gas_chunks (app_key, name, h, data) values (a.app_key, sh, h2, cd);
+    ch[fc] := h2;
+    update public.gas_sheets set chunks = ch, version = version + 1, updated_at = now(), updated_by = uid
+      where app_key = a.app_key and name = sh returning version into v;
+  end if;
+
+  insert into public.gas_versions (app_key, name, version, updated_at, updated_by) values (a.app_key, sh, v, now(), uid)
+  on conflict (app_key, name) do update set version = excluded.version, updated_at = now(), updated_by = uid;
+  update public.audit_log set undone_at = now(), undone_by = uid where id = p_id;
+  select email, coalesce(nullif(full_name, ''), email) into v_email, v_name from public.profiles where id = uid;
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  values (a.app_key, a.table_name, a.entity, a.record_ref, 'Restore', null,
+          jsonb_build_object('note', 'Undo of log #' || p_id || ' (' || a.action || ')'), uid, v_email, coalesce(v_name, 'System'));
+  return jsonb_build_object('ok', true, 'sheet', sh);
+end $$;
+revoke execute on function public.scs_audit_undo(bigint) from public, anon;
+grant execute on function public.scs_audit_undo(bigint) to authenticated;
+
+-- সংবেদনশীল লগ (সেটিং, পিন, সিগনেচার, ব্যাকআপ/রিসেট) সাধারণ ইউজার দেখে না — শুধু অ্যাপের Admin ও Super Admin (Admin Console)
+create or replace function public.scs_audit_visible(p_app text, p_table text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when p_app = 'core' then public.is_super_admin()
+    when public.has_app(p_app, 'admin') then true
+    when not public.has_app(p_app) then false
+    when p_table ~* '(_settings|_signatures)$|^sheet:(settings|setting|config|.*pin.*|.*signature.*|.*backup.*|.*secret.*|.*sms.*)$' then false
+    else not coalesce((select (value -> 'hidden') ? (p_app || ':' || p_table) from public.sys_settings where key = 'activity_visibility'), false)
+  end;
+$$;
+
+-- লগ মোছা শুধু Super Admin (Admin Console থেকে)
+drop policy if exists scs_audit_delete on public.audit_log;
+create policy scs_audit_delete on public.audit_log for delete to authenticated using (public.is_super_admin());
+
+-- পুরনো লগ নিজে থেকে মোছা: Admin Console > Activity Log সেটিং ({ on, days })
+insert into public.sys_settings (key, value) values ('audit_retention', jsonb_build_object('on', false, 'days', 180))
+on conflict (key) do nothing;
+create or replace function public.scs_audit_purge(p_days int, p_app text default null) returns int
+language plpgsql security definer set search_path = public as $$
+declare n int;
+begin
+  if auth.uid() is not null and not public.is_super_admin() then raise exception 'Super Admin only'; end if;
+  if coalesce(p_days, 0) < 1 then raise exception 'Days must be 1 or more'; end if;
+  delete from public.audit_log where at < now() - make_interval(days => p_days) and (p_app is null or app_key = p_app);
+  get diagnostics n = row_count;
+  return n;
+end $$;
+revoke execute on function public.scs_audit_purge(int, text) from public, anon;
+grant execute on function public.scs_audit_purge(int, text) to authenticated;
+create or replace function public.scs_audit_retention_run() returns int
+language plpgsql security definer set search_path = public as $$
+declare c jsonb;
+begin
+  select value into c from public.sys_settings where key = 'audit_retention';
+  if c is null or not coalesce((c ->> 'on')::boolean, false) then return 0; end if;
+  delete from public.audit_log where at < now() - make_interval(days => greatest(1, coalesce((c ->> 'days')::int, 180)));
+  return 1;
+end $$;
+revoke execute on function public.scs_audit_retention_run() from public, anon, authenticated;
+do $$
+begin
+  begin perform cron.unschedule('scs-audit-retention'); exception when others then null; end;
+  begin perform cron.schedule('scs-audit-retention', '17 21 * * *', 'select public.scs_audit_retention_run()');   -- প্রতিদিন রাত ৩:১৭ (ঢাকা)
+  exception when others then raise notice 'Log clean-up job not scheduled (enable pg_cron): %', sqlerrm;
+  end;
+end $$;
+
+-- সব অ্যাপের আইকন = কোম্পানির লোগো (শুধু একবার; পরে Admin Console > Apps থেকে বদলালে আর ফেরে না)
+do $$
+begin
+  if not exists (select 1 from public.sys_settings where key = 'icons_logo_v17') then
+    update public.apps set icon = 'logo';
+    insert into public.sys_settings (key, value) values ('icons_logo_v17', 'true'::jsonb);
+  end if;
+end $$;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 17; $$;
+
+-- =====================================================================
+--  24. v18: Google Drive ব্যাকআপ — নিশ্চিতভাবে কাজ করার জন্য
+--   - "এখনই Drive এ পাঠান": Super Admin এর ব্রাউজার থেকে সরাসরি Apps Script এ (ডাউনলোডের মতোই নির্ভরযোগ্য)
+--   - অটো ব্যাকআপ (সার্ভার): "সব অ্যাপ" এখন প্রতিটা অ্যাপ আলাদা ফাইলে (+ সিস্টেম ফাইল) — বড় হলেও সময়/মেমরির সীমা পেরোয় না
+--   - প্রতিটা চেষ্টা History তে আগেই "…" হয়ে বসে; সার্ভার ব্যর্থ হলে বা আটকে গেলে কারণসহ লাল হয়ে যায়
+-- =====================================================================
+alter table public.sys_backup_runs add column if not exists req bigint;
+
+-- ব্রাউজার থেকে Drive এ পাঠানোর ঠিকানা (শুধু Super Admin)
+create or replace function public.scs_backup_drive_cfg() returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare drv jsonb;
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin only'; end if;
+  select value into drv from public.sys_settings where key = 'backup';
+  if coalesce(drv ->> 'scriptUrl', '') = '' or coalesce(drv ->> 'folderId', '') = '' then
+    raise exception 'Google Drive is not connected yet (Admin Console > Backup). / Google Drive এখনো যুক্ত হয়নি।';
+  end if;
+  return jsonb_build_object('scriptUrl', drv ->> 'scriptUrl', 'folderId', drv ->> 'folderId', 'token', drv ->> 'token');
+end $$;
+revoke execute on function public.scs_backup_drive_cfg() from public, anon;
+grant execute on function public.scs_backup_drive_cfg() to authenticated;
+
+-- সার্ভারকে ডাকা: আগে History তে "…" সারি, তার id সার্ভারকে দেওয়া হয় (শেষে সেটাই সবুজ/লাল হয়)
+create or replace function public.scs_backup_dispatch(p_scope text, p_kind text) returns bigint
+language plpgsql security definer set search_path = public, extensions as $$
+declare api jsonb; k text; rid bigint; run bigint; rscope text;
+begin
+  select value into api from public.sys_settings where key = 'api';
+  if coalesce(api ->> 'url', '') = '' then raise exception 'Open SCS Management once as Super Admin (it saves the server address), then try again.'; end if;
+  select value into k from public.sys_secrets where key = 'cron_key';
+  rscope := case when p_kind = 'auto-all' then '*' else p_scope end;
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor)
+  values (rscope, coalesce(p_kind, 'auto'), null, case when p_kind = 'auto-all' then '(' || p_scope || ') …' else '…' end, auth.uid())
+  returning id into run;
+  select net.http_post(url := (api ->> 'url') || '?fn=backup_drive',
+    body := jsonb_build_object('cronKey', coalesce(k, ''), 'scope', p_scope, 'kind', coalesce(p_kind, 'auto'), 'runId', run),
+    headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', coalesce(api ->> 'anon', ''))
+               || case when coalesce(api ->> 'anon', '') like 'eyJ%' then jsonb_build_object('Authorization', 'Bearer ' || (api ->> 'anon')) else '{}'::jsonb end,
+    timeout_milliseconds := 20000) into rid;
+  update public.sys_backup_runs set req = rid where id = run;
+  return rid;
+end $$;
+revoke execute on function public.scs_backup_dispatch(text, text) from public, anon, authenticated;
+
+-- আটকে থাকা / ব্যর্থ সার্ভার-চেষ্টা খুঁজে কারণসহ লাল করা
+create or replace function public.scs_backup_check() returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare r record; n int := 0; st int; body text; err text; tout boolean;
+begin
+  for r in select id, req, at from public.sys_backup_runs where ok is null and at > now() - interval '2 days' loop
+    st := null; body := null; err := null; tout := false;
+    if r.req is not null then
+      begin
+        execute 'select status_code, left(coalesce(content, ''''), 300), error_msg, coalesce(timed_out, false) from net._http_response where id = $1'
+          into st, body, err, tout using r.req;
+      exception when others then null;
+      end;
+    end if;
+    if st is not null and st not in (200, 202) then
+      update public.sys_backup_runs set ok = false,
+        error = 'Server ' || st || ': ' || coalesce(nullif(body, ''), err, '') ||
+                case when st = 404 then ' — the Edge Function name in config.js (API_FUNCTION) does not match Supabase.' when st = 401 then ' — run supabase/schema.sql again and redeploy the Edge Function.' else '' end
+      where id = r.id; n := n + 1;
+    elsif err is not null and not tout then
+      update public.sys_backup_runs set ok = false, error = 'Could not reach the server: ' || err where id = r.id; n := n + 1;
+    elsif r.at < now() - interval '25 minutes' then
+      update public.sys_backup_runs set ok = false,
+        error = 'The server stopped before finishing (time or size limit). Use "Send to Google Drive now" from the browser. / সার্ভার শেষ করার আগেই থেমে গেছে — ব্রাউজার থেকে "এখনই Drive এ পাঠান" ব্যবহার করুন।'
+      where id = r.id; n := n + 1;
+    end if;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.scs_backup_check() from public, anon, authenticated;
+
+create or replace function public.scs_backup_drive_now(p_scope text) returns jsonb
+language plpgsql security definer set search_path = public, extensions as $$
+declare drv jsonb;
+begin
+  if not public.scs_bk_can(p_scope) or auth.uid() is null then raise exception 'Admin access required for this app'; end if;
+  select value into drv from public.sys_settings where key = 'backup';
+  if coalesce(drv ->> 'scriptUrl', '') = '' or coalesce(drv ->> 'folderId', '') = '' then
+    raise exception 'Google Drive is not connected yet (Super Admin: Admin Console > Backup > Google Drive connection). / Google Drive এখনো যুক্ত হয়নি।';
+  end if;
+  perform public.scs_backup_check();
+  return jsonb_build_object('request', public.scs_backup_dispatch(p_scope, 'manual'));
+end $$;
+revoke execute on function public.scs_backup_drive_now(text) from public, anon;
+
+-- প্রতি মিনিটে: সময় হলে অটো ব্যাকআপ; "সব অ্যাপ" = প্রতিটা অ্যাপ আলাদা ফাইলে + সিস্টেম ফাইল
+create or replace function public.scs_backup_tick() returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare r record; c jsonb; every interval; sg text; n int := 0; drv jsonb; a record;
+begin
+  begin perform public.scs_backup_check(); exception when others then null; end;
+  select value into drv from public.sys_settings where key = 'backup';
+  if coalesce(drv ->> 'scriptUrl', '') = '' or coalesce(drv ->> 'folderId', '') = '' then return 0; end if;
+  for r in select key, value from public.sys_settings where key like 'bk:%' loop
+    c := r.value;
+    continue when not coalesce((c ->> 'on')::boolean, false);
+    every := case c ->> 'unit' when 'm' then make_interval(mins => greatest(5, coalesce((c ->> 'n')::int, 60)))
+                               when 'h' then make_interval(hours => greatest(1, coalesce((c ->> 'n')::int, 1)))
+                               else make_interval(days => greatest(1, coalesce((c ->> 'n')::int, 1))) end;
+    continue when (c ->> 'last_try') is not null and (c ->> 'last_try')::timestamptz + every - interval '20 seconds' > now();
+    sg := public.scs_backup_sig(substr(r.key, 4));
+    if coalesce((c ->> 'skip')::boolean, true) and sg = coalesce(c ->> 'last_sig', '') then
+      update public.sys_settings set value = value || jsonb_build_object('last_try', now(), 'last_skip', now()) where key = r.key;
+      continue;
+    end if;
+    begin
+      if r.key = 'bk:*' then
+        for a in select key from public.apps order by sort_order loop
+          perform public.scs_backup_dispatch(a.key, 'auto-all');
+        end loop;
+        perform public.scs_backup_dispatch('#system', 'auto-all');
+        update public.sys_settings set value = value || jsonb_build_object('last_try', now(), 'last_sig', sg) where key = r.key;
+      else
+        perform public.scs_backup_dispatch(substr(r.key, 4), 'auto');
+        update public.sys_settings set value = value || jsonb_build_object('last_try', now()) where key = r.key;
+      end if;
+      n := n + 1;
+    exception when others then
+      update public.sys_settings set value = value || jsonb_build_object('last_try', now(), 'last_err', sqlerrm) where key = r.key;
+    end;
+  end loop;
+  return n;
+end $$;
+revoke execute on function public.scs_backup_tick() from public, anon, authenticated;
+
+-- History: পুরনো "…" সারিগুলোও যাচাই করে দেখায়
+create or replace function public.scs_backup_info(p_scope text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare cfg jsonb; drv jsonb; mk jsonb; runs jsonb; sheets jsonb;
+begin
+  if not public.scs_bk_can(p_scope) then raise exception 'Admin access required for this app'; end if;
+  begin perform public.scs_backup_check(); exception when others then null; end;
+  select value into cfg from public.sys_settings where key = 'bk:' || p_scope;
+  select value into drv from public.sys_settings where key = 'backup';
+  select value into mk from public.sys_settings where key = 'bkmark:' || p_scope;
+  select coalesce(jsonb_agg(x order by x.id desc), '[]'::jsonb) into runs from (
+    select id, at, kind, ok, file, size, error from public.sys_backup_runs where scope = p_scope order by id desc limit 15) x;
+  if p_scope <> '*' then
+    select coalesce(jsonb_agg(jsonb_build_object('name', name, 'rows', case when chunks is null then jsonb_array_length(data) else -1 end) order by idx, name), '[]'::jsonb)
+      into sheets from public.gas_sheets where app_key = p_scope;
+  end if;
+  return jsonb_build_object('cfg', coalesce(cfg, '{}'::jsonb), 'sig', public.scs_backup_sig(p_scope), 'mark', mk, 'runs', runs, 'sheets', coalesce(sheets, '[]'::jsonb),
+    'drive', coalesce(drv ->> 'scriptUrl', '') <> '' and coalesce(drv ->> 'folderId', '') <> '', 'driveFolder', coalesce(drv ->> 'folderUrl', ''),
+    'now', now(), 'super', public.is_super_admin());
+end $$;
+revoke execute on function public.scs_backup_info(text) from public, anon;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 18; $$;
+
+-- =====================================================================
+--  25. v19: Chemical Order এ অর্ডার ডিলিট হলে Monthly Report আর Collection থেকেও তার কালেকশন সরে
+-- =====================================================================
+insert into public.gas_links (from_app, to_app, can_write, note) values
+  ('chemical-order', 'monthly-report', true, 'Deleting an order removes its collections from the monthly report'),
+  ('chemical-order', 'collection',     true, 'Deleting an order removes its chemical sales collection')
+on conflict (from_app, to_app) do update set can_write = excluded.can_write, note = excluded.note;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 19; $$;
+
+-- =====================================================================
+--  26. v20: ফুল রিসেট — সব ডাটা মোছে; "সেটিংসও রিসেট" টিক দিলে সেটিংসও মোছে
+--      (সেটিং = যেসব শিটের নাম Settings / Config দিয়ে শেষ, আর অ্যাপের ছোট সেটিং-মান)
+--      Collection এর Opening balance সেটিং-শিটে থাকলেও সেটা ডাটা — তাই সবসময় মোছে
+-- =====================================================================
+create or replace function public.scs_is_setting_sheet(p_name text) returns boolean
+language sql immutable as $$ select coalesce(p_name, '') ~* '(settings?|config|app ?config)$'; $$;
+
+-- একটা অ্যাপের ডাটা মোছা (ভেতরের কাজ) — p_settings = true হলে সেটিংসও
+create or replace function public.scs_app_wipe(p_app text, p_settings boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare ns int; paths jsonb; sec text := '(pin|pass|secret|token|api_?key|apikey|hash|otp)';
+begin
+  select coalesce(jsonb_agg(path), '[]'::jsonb) into paths from public.gas_files where app_key = p_app and coalesce(path, '') <> '' and (p_settings or not coalesce(name, '') ~* '(logo|sig|signature|stamp)');
+  update public.gas_versions set version = version + 1, updated_at = now(), updated_by = auth.uid() where app_key = p_app;
+  if p_settings then
+    delete from public.gas_chunks where app_key = p_app;
+    delete from public.gas_sheets where app_key = p_app;
+    get diagnostics ns = row_count;
+    delete from public.gas_props where app_key = p_app and key !~* sec;
+    delete from public.gas_files where app_key = p_app;
+  else
+    delete from public.gas_chunks where app_key = p_app and not public.scs_is_setting_sheet(name);
+    delete from public.gas_sheets where app_key = p_app and not public.scs_is_setting_sheet(name);
+    get diagnostics ns = row_count;
+    -- সেটিং শিটের ভেতরে রাখা ডাটা (Collection: Opening balance) — সেটিং শিট ছোট থাকলে (টুকরো নয়)
+    update public.gas_sheets s set data = coalesce((select jsonb_agg(r order by o) from jsonb_array_elements(s.data) with ordinality as x(r, o)
+                                                   where not (jsonb_typeof(r) = 'array' and r ->> 0 in ('openings'))), '[]'::jsonb),
+           version = s.version + 1, updated_at = now()
+     where s.app_key = p_app and p_app = 'collection' and public.scs_is_setting_sheet(s.name) and jsonb_typeof(s.data) = 'array';
+    -- অটো-নম্বর, শেষ ব্যাকআপের সময় ইত্যাদি (ডাটার সাথে যুক্ত) মোছে; বাকি সেটিং থাকে
+    delete from public.gas_props where app_key = p_app and key !~* sec and key ~* '(^DB_REV$|_REV$|^LAST_|_LAST$|SEQ|COUNTER|NEXT_?NO|SERIAL|CACHE|SNAP)';
+    delete from public.gas_files where app_key = p_app and not coalesce(name, '') ~* '(logo|sig|signature|stamp)';
+  end if;
+  delete from public.sys_settings where key = 'bkmark:' || p_app;
+  return jsonb_build_object('sheets', ns, 'paths', paths);
+end $$;
+revoke execute on function public.scs_app_wipe(text, boolean) from public, anon, authenticated;
+
+-- একটা অ্যাপের রিসেট (নতুন): Admin + অ্যাপের Admin পিন + "RESET" + ১০ মিনিটের মধ্যে নেওয়া ব্যাকআপ
+create or replace function public.scs_app_reset2(p_app text, p_pin text, p_phrase text, p_settings boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare mk jsonb; pin text; r jsonb;
+begin
+  -- v22: অ্যাপ রিসেট শুধু Super Admin (Admin Console থেকে)
+  if p_app = '*' or not public.is_super_admin() or auth.uid() is null then raise exception 'Only the Super Admin can reset an app (Admin Console > Master Backup). / অ্যাপ রিসেট শুধু Super Admin পারেন।'; end if;
+  if coalesce(p_phrase, '') <> 'RESET' then raise exception 'Type RESET to confirm. / নিশ্চিত করতে RESET লিখুন।'; end if;
+  select value into mk from public.sys_settings where key = 'bkmark:' || p_app;
+  if mk is null or (mk ->> 'at')::timestamptz < now() - interval '10 minutes' then
+    raise exception 'Reset expired: take a LIFETIME backup again (reset is open for 10 minutes after it). / রিসেটের সময় শেষ: আবার লাইফটাইম ব্যাকআপ নিন (ব্যাকআপের পর ১০ মিনিট রিসেট করা যায়)।';
+  end if;
+  if split_part(coalesce(mk ->> 'sig', ''), '|', 1) || '|' || split_part(coalesce(mk ->> 'sig', ''), '|', 2)
+     <> split_part(public.scs_backup_sig(p_app), '|', 1) || '|' || split_part(public.scs_backup_sig(p_app), '|', 2) then
+    raise exception 'Data changed after the backup — take the backup again. / ব্যাকআপের পর ডাটা বদলেছে — আবার ব্যাকআপ নিন।';
+  end if;
+  select ap.pin into pin from public.app_pins ap where ap.app_key = p_app;
+  if coalesce(pin, '') = '' then raise exception 'Set this app''s admin PIN first (Admin Console > Apps & admin PINs). / আগে Admin Console এ অ্যাপের অ্যাডমিন পিন দিন।'; end if;
+  if coalesce(p_pin, '') <> pin then perform pg_sleep(0.8); raise exception 'Wrong PIN. / পিন ভুল।'; end if;
+  r := public.scs_app_wipe(p_app, coalesce(p_settings, false));
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  select p_app, 'backup', 'Backup', case when p_settings then 'FULL RESET (data + settings)' else 'FULL RESET (data)' end, 'Delete',
+         jsonb_build_object('sheets', r -> 'sheets', 'files', jsonb_array_length(r -> 'paths'), 'settings', coalesce(p_settings, false)), null, auth.uid(), pr.email, pr.full_name
+  from public.profiles pr where pr.id = auth.uid();
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor) values (p_app, 'reset', true, (r ->> 'sheets') || ' sheets' || case when p_settings then ' + settings' else '' end, auth.uid());
+  return jsonb_build_object('ok', true, 'sheets', r -> 'sheets', 'paths', r -> 'paths');
+end $$;
+revoke execute on function public.scs_app_reset2(text, text, text, boolean) from public, anon;
+grant execute on function public.scs_app_reset2(text, text, text, boolean) to authenticated;
+
+-- সব অ্যাপ রিসেট (নতুন): Super Admin + পাসওয়ার্ড + "ERASE ALL DATA" + ১০ মিনিটের মধ্যে ব্যাকআপ; সেটিংস ঐচ্ছিক
+create or replace function public.scs_reset_all_pw2(p_password text, p_phrase text, p_settings boolean) returns jsonb
+language plpgsql security definer set search_path = public, extensions, auth as $$
+declare enc text; last_bk timestamptz; k text := 'resetpw:' || coalesce(auth.uid()::text, ''); tries int; a text; t text; n int; res jsonb := '{}'::jsonb; paths jsonb := '[]'::jsonb; r jsonb;
+begin
+  if not public.is_super_admin() then raise exception 'Only the Super Admin can reset all apps. / শুধু Super Admin সব অ্যাপ রিসেট করতে পারেন।'; end if;
+  if coalesce(p_phrase, '') <> 'ERASE ALL DATA' then raise exception 'Type exactly: ERASE ALL DATA / ঠিক এভাবে লিখুন: ERASE ALL DATA'; end if;
+  select (value #>> '{}')::timestamptz into last_bk from public.sys_settings where key = 'last_full_backup';
+  if last_bk is null or last_bk < now() - interval '10 minutes' then
+    raise exception 'Take the full backup first (reset stays open 10 minutes after it). / আগে পুরো ব্যাকআপ নিন (ব্যাকআপের পর ১০ মিনিট রিসেট করা যায়)।';
+  end if;
+  select coalesce((value #>> '{}')::int, 0) into tries from public.sys_settings where key = k;
+  if coalesce(tries, 0) >= 5 then raise exception 'Too many wrong passwords. Take the backup again and retry. / অনেকবার ভুল পাসওয়ার্ড — আবার ব্যাকআপ নিয়ে চেষ্টা করুন।'; end if;
+  select encrypted_password into enc from auth.users where id = auth.uid();
+  if enc is null or enc = '' or extensions.crypt(coalesce(p_password, ''), enc) <> enc then
+    insert into public.sys_settings (key, value) values (k, to_jsonb(coalesce(tries, 0) + 1))
+    on conflict (key) do update set value = to_jsonb(coalesce(tries, 0) + 1);
+    return jsonb_build_object('ok', false, 'error', 'Wrong password. / পাসওয়ার্ড ভুল।');
+  end if;
+  delete from public.sys_settings where key = k;
+  if coalesce(p_settings, false) then
+    select coalesce(jsonb_agg(path), '[]'::jsonb) into paths from public.gas_files where coalesce(path, '') <> '';
+    r := public.scs_reset_all_do();
+    return r || jsonb_build_object('paths', paths);
+  end if;
+  -- শুধু ডাটা: প্রতিটা অ্যাপ আলাদা করে (সেটিং থাকে)
+  perform set_config('scs.restoring', '1', true);
+  for a in select distinct app_key from (select app_key from public.gas_sheets union select app_key from public.gas_props union select app_key from public.gas_files) z loop
+    r := public.scs_app_wipe(a, false);
+    paths := paths || coalesce(r -> 'paths', '[]'::jsonb);
+    res := res || jsonb_build_object(a, r -> 'sheets');
+  end loop;
+  delete from public.gas_locks where true;
+  foreach t in array array['chem_orders', 'chem_products', 'chem_sellers', 'att_records', 'att_employees', 'att_monthly_summary',
+    'mr_month_data', 'leave_applications', 'leave_employees', 'notifications', 'notif_sent', 'notif_snooze'] loop
+    if to_regclass('public.' || t) is not null then
+      execute format('delete from public.%I where true', t);
+      get diagnostics n = row_count;
+      res := res || jsonb_build_object(t, n);
+    end if;
+  end loop;
+  perform set_config('scs.restoring', '0', true);
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, changed_fields, actor_id, actor_email, actor_name)
+  select 'core', 'all', 'System', 'FULL RESET (data)', 'Delete', res, null, null, auth.uid(), p.email, p.full_name from public.profiles p where p.id = auth.uid();
+  delete from public.sys_settings where key = 'last_full_backup' or key like 'bkmark:%';
+  insert into public.sys_backup_runs (scope, kind, ok, file, actor) values ('*', 'reset', true, 'all apps (data)', auth.uid());
+  return jsonb_build_object('ok', true, 'deleted', res, 'paths', paths);
+end $$;
+revoke execute on function public.scs_reset_all_pw2(text, text, boolean) from public, anon;
+grant execute on function public.scs_reset_all_pw2(text, text, boolean) to authenticated;
+
+-- v20: ব্যাকআপের ইতিহাস — কয়বার অটো, কয়বার হাতে (মোট গোনা) + শেষ ২০০টার তালিকা
+create or replace function public.scs_backup_info(p_scope text) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare cfg jsonb; drv jsonb; mk jsonb; runs jsonb; sheets jsonb; cnt jsonb;
+begin
+  if not public.scs_bk_can(p_scope) then raise exception 'Admin access required for this app'; end if;
+  begin perform public.scs_backup_check(); exception when others then null; end;
+  select value into cfg from public.sys_settings where key = 'bk:' || p_scope;
+  select value into drv from public.sys_settings where key = 'backup';
+  select value into mk from public.sys_settings where key = 'bkmark:' || p_scope;
+  select coalesce(jsonb_agg(x order by x.id desc), '[]'::jsonb) into runs from (
+    select id, at, kind, ok, file, size, error from public.sys_backup_runs where scope = p_scope order by id desc limit 200) x;
+  select coalesce(jsonb_object_agg(k, jsonb_build_object('n', n, 'ok', okn, 'last', last)), '{}'::jsonb) into cnt from (
+    select kind as k, count(*) as n, count(*) filter (where ok) as okn, max(at) as last from public.sys_backup_runs where scope = p_scope group by kind) c;
+  if p_scope <> '*' then
+    select coalesce(jsonb_agg(jsonb_build_object('name', name, 'rows', case when chunks is null then jsonb_array_length(data) else -1 end) order by idx, name), '[]'::jsonb)
+      into sheets from public.gas_sheets where app_key = p_scope;
+  end if;
+  return jsonb_build_object('cfg', coalesce(cfg, '{}'::jsonb), 'sig', public.scs_backup_sig(p_scope), 'mark', mk, 'runs', runs, 'counts', cnt, 'sheets', coalesce(sheets, '[]'::jsonb),
+    'drive', coalesce(drv ->> 'scriptUrl', '') <> '' and coalesce(drv ->> 'folderId', '') <> '', 'driveFolder', coalesce(drv ->> 'folderUrl', ''),
+    'now', now(), 'super', public.is_super_admin());
+end $$;
+revoke execute on function public.scs_backup_info(text) from public, anon;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 20; $$;
+
+-- =====================================================================
+--  27. v21: এমপ্লয়ি ব্যবস্থাপনা
+--   - Staff code (ST-0001 …): অ্যাকাউন্ট খুললেই ব্যাকগ্রাউন্ডে একটা স্থায়ী কোড — নাম/মোবাইল/Employee ID বদলালেও বদলায় না
+--   - চাকরি ছাড়লে: ইতিহাস রেখে অ্যাকাউন্ট বন্ধ, "সাবেক এমপ্লয়ি" তালিকায় (কবে যোগ, কবে ছাড়, কতদিন, কোন ID)
+--     Employee ID খালি হয় — নতুন কাউকে সেই ID দেওয়া যায়; পুরনো জনের হাজিরা/ছুটি/খরচ অ্যাপে আর্কাইভ ID তে সরে যায়
+--   - মার্জ: অ্যাকাউন্ট খোলার আগের পুরনো নাম/ID এর ডাটা এখনকার অ্যাকাউন্টের সাথে এক করা
+-- =====================================================================
+create sequence if not exists public.scs_staff_seq start 1;
+alter table public.profiles add column if not exists staff_code text;
+alter table public.profiles add column if not exists joined_on date;
+alter table public.profiles add column if not exists former_employee_id text;
+create unique index if not exists profiles_staff_code on public.profiles (staff_code) where staff_code is not null;
+
+create or replace function public.scs_staff_code_tg() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if tg_op = 'UPDATE' then
+    if old.staff_code is not null then new.staff_code := old.staff_code; end if;     -- কখনো বদলায় না
+    if auth.uid() is not null and not public.is_super_admin() then
+      new.joined_on := old.joined_on; new.former_employee_id := old.former_employee_id;
+    end if;
+  end if;
+  if new.staff_code is null then new.staff_code := 'ST-' || lpad(nextval('public.scs_staff_seq')::text, 4, '0'); end if;
+  if new.joined_on is null and new.status = 'active' then new.joined_on := (coalesce(new.approved_at, now()) at time zone 'Asia/Dhaka')::date; end if;
+  return new;
+end $$;
+drop trigger if exists zz_staff_code on public.profiles;
+create trigger zz_staff_code before insert or update on public.profiles for each row execute function public.scs_staff_code_tg();
+
+-- আগের অ্যাকাউন্টগুলোর Staff code (খোলার ক্রমে) আর যোগদানের তারিখ
+do $$ declare r record; begin
+  for r in select id from public.profiles where staff_code is null order by created_at, id loop
+    update public.profiles set staff_code = 'ST-' || lpad(nextval('public.scs_staff_seq')::text, 4, '0') where id = r.id;
+  end loop;
+  update public.profiles set joined_on = (coalesce(approved_at, created_at) at time zone 'Asia/Dhaka')::date where joined_on is null and status <> 'pending';
+end $$;
+
+-- সাবেক এমপ্লয়িদের তালিকা (অ্যাকাউন্ট পুরো মুছে গেলেও এই তালিকা থাকে)
+create table if not exists public.employee_history (
+  id          bigint generated always as identity primary key,
+  user_id     uuid,
+  staff_code  text,
+  employee_id text,
+  archive_key text,
+  full_name   text,
+  phone       text,
+  email       text,
+  designation text,
+  department  text,
+  photo_url   text,
+  joined_on   date,
+  left_on     date,
+  reason      text not null default '',
+  note        text not null default '',
+  created_at  timestamptz not null default now(),
+  created_by  uuid
+);
+alter table public.employee_history enable row level security;
+drop policy if exists scs_eh_read on public.employee_history;
+create policy scs_eh_read on public.employee_history for select to authenticated using (public.is_super_admin());
+drop policy if exists scs_eh_write on public.employee_history;
+create policy scs_eh_write on public.employee_history for update to authenticated using (public.is_super_admin()) with check (public.is_super_admin());
+
+-- অ্যাপের ডাটা সরানো / মেলানোর নির্দেশ (অ্যাপ খুললে একবার করে চলে)
+create table if not exists public.emp_rekeys (
+  id         bigint generated always as identity primary key,
+  kind       text not null check (kind in ('left', 'merge', 'name')),
+  from_key   text not null default '',
+  to_key     text not null default '',
+  from_name  text not null default '',
+  to_name    text not null default '',
+  user_id    uuid,
+  apps       text[],                       -- null = সব অ্যাপ
+  note       text not null default '',
+  created_at timestamptz not null default now(),
+  created_by uuid
+);
+alter table public.emp_rekeys enable row level security;
+drop policy if exists scs_ek_read on public.emp_rekeys;
+create policy scs_ek_read on public.emp_rekeys for select to authenticated using (public.is_super_admin());
+
+create or replace function public.scs_emp_rekeys(p_app text)
+returns table (id bigint, kind text, from_key text, to_key text, from_name text, to_name text, user_id uuid)
+language sql stable security definer set search_path = public as $$
+  select k.id, k.kind, k.from_key, k.to_key, k.from_name, k.to_name, k.user_id from public.emp_rekeys k
+  where public.has_app(p_app) and (k.apps is null or p_app = any(k.apps)) order by k.id;
+$$;
+revoke execute on function public.scs_emp_rekeys(text) from public, anon;
+grant execute on function public.scs_emp_rekeys(text) to authenticated;
+
+-- চাকরি ছেড়েছে — ইতিহাস রেখে বন্ধ (p_release = Employee ID ছেড়ে দেওয়া, যাতে নতুন কাউকে দেওয়া যায়)
+create or replace function public.scs_user_left2(p_user uuid, p_left date, p_reason text, p_release boolean) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; arch text;
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  if p_user = auth.uid() then raise exception 'You cannot do this to your own account. / নিজের অ্যাকাউন্টে এটা করা যায় না।'; end if;
+  select * into p from public.profiles where id = p_user for update;
+  if p.id is null then raise exception 'Account not found'; end if;
+  if p.employee_id is not null then arch := p.employee_id || ' (left ' || coalesce(p.staff_code, left(p.id::text, 8)) || ')'; end if;
+  insert into public.employee_history (user_id, staff_code, employee_id, archive_key, full_name, phone, email, designation, department, photo_url, joined_on, left_on, reason, created_by)
+  values (p.id, p.staff_code, coalesce(p.employee_id, p.former_employee_id), case when coalesce(p_release, true) then arch end,
+          coalesce(nullif(trim(p.full_name), ''), p.email), p.phone, public.scs_real_email(p.email), p.designation, p.department, p.photo_url,
+          coalesce(p.joined_on, (coalesce(p.approved_at, p.created_at) at time zone 'Asia/Dhaka')::date), coalesce(p_left, (now() at time zone 'Asia/Dhaka')::date),
+          left(coalesce(p_reason, ''), 300), auth.uid());
+  if coalesce(p_release, true) and p.employee_id is not null then
+    insert into public.emp_rekeys (kind, from_key, to_key, from_name, to_name, user_id, apps, note, created_by)
+    values ('left', p.employee_id, arch, coalesce(nullif(trim(p.full_name), ''), p.email), coalesce(nullif(trim(p.full_name), ''), p.email), p.id,
+            array['attendance', 'leave', 'daily-expense'], 'left the company', auth.uid());
+  end if;
+  update public.profiles set status = 'disabled', is_super_admin = false,
+    left_at = coalesce(p_left::timestamptz, now()),
+    former_employee_id = coalesce(employee_id, former_employee_id),
+    employee_id = case when coalesce(p_release, true) then null else employee_id end
+  where id = p_user;
+  delete from public.app_access where user_id = p_user;
+  delete from public.push_subscriptions where user_id = p_user;
+  delete from public.notifications where user_id = p_user;
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  select 'core', 'profiles', 'User', coalesce(nullif(trim(p.full_name), ''), p.email), 'Edit',
+         jsonb_build_object('status', p.status, 'employee_id', p.employee_id), jsonb_build_object('status', 'left the company', 'employee_id', case when coalesce(p_release, true) then null else p.employee_id end, 'archive_id', arch),
+         auth.uid(), a.email, a.full_name from public.profiles a where a.id = auth.uid();
+  return jsonb_build_object('ok', true, 'archive', arch);
+end $$;
+revoke execute on function public.scs_user_left2(uuid, date, text, boolean) from public, anon;
+grant execute on function public.scs_user_left2(uuid, date, text, boolean) to authenticated;
+
+-- ফোন-নম্বরের অ্যাকাউন্টের ভেতরের ঠিকানা আসল ইমেইল নয়
+create or replace function public.scs_real_email(p text) returns text language sql immutable as $$
+  select case when coalesce(p, '') ~* '@phone\.scs\.invalid$' then '' else coalesce(p, '') end; $$;
+
+-- পুরনো নাম/ID মার্জ: p_old_id = অ্যাপের পুরনো Employee ID (ফাঁকা হলে শুধু নাম), p_old_name = পুরনো নাম, p_apps = কোন অ্যাপে
+create or replace function public.scs_emp_merge(p_user uuid, p_old_id text, p_old_name text, p_apps text[]) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare p public.profiles; nm text; k text := 'merge';
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  select * into p from public.profiles where id = p_user;
+  if p.id is null then raise exception 'Account not found'; end if;
+  nm := coalesce(nullif(trim(p.full_name), ''), p.email);
+  if coalesce(trim(p_old_id), '') = '' then
+    if coalesce(trim(p_old_name), '') = '' then raise exception 'Choose the old ID or name. / পুরনো ID বা নাম দিন।'; end if;
+    k := 'name';
+  elsif p.employee_id is null then raise exception 'This account has no Employee ID yet. / এই অ্যাকাউন্টে Employee ID নেই।';
+  elsif lower(trim(p_old_id)) = lower(p.employee_id) then raise exception 'It already has the same ID. / একই ID।';
+  end if;
+  insert into public.emp_rekeys (kind, from_key, to_key, from_name, to_name, user_id, apps, note, created_by)
+  values (k, coalesce(trim(p_old_id), ''), coalesce(p.employee_id, ''), coalesce(trim(p_old_name), ''), nm, p.id,
+          case when p_apps is null or array_length(p_apps, 1) is null then null else p_apps end, 'merged old records', auth.uid());
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  select 'core', 'profiles', 'User', nm, 'Edit', jsonb_build_object('old_id', p_old_id, 'old_name', p_old_name), jsonb_build_object('merged_into', p.employee_id, 'name', nm, 'apps', p_apps),
+         auth.uid(), a.email, a.full_name from public.profiles a where a.id = auth.uid();
+  return jsonb_build_object('ok', true);
+end $$;
+revoke execute on function public.scs_emp_merge(uuid, text, text, text[]) from public, anon;
+grant execute on function public.scs_emp_merge(uuid, text, text, text[]) to authenticated;
+
+-- মার্জ করার জন্য: অ্যাপগুলোতে থাকা পুরনো (অ্যাকাউন্টের সাথে যুক্ত নয়) কর্মী / বিক্রেতার নাম-ID
+create or replace function public.scs_emp_candidates() returns jsonb
+language plpgsql stable security definer set search_path = public as $$
+declare out jsonb := '[]'::jsonb; ids text[];
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  select coalesce(array_agg(lower(employee_id)), '{}') into ids from public.profiles where employee_id is not null;
+  -- Attendance: Employees শিট [ID, EmpID, Name, …] — ID "u-…" = অ্যাকাউন্টের
+  select out || coalesce(jsonb_agg(jsonb_build_object('app', 'attendance', 'id', r ->> 1, 'name', r ->> 2)), '[]'::jsonb) into out
+  from public.gas_sheets s, jsonb_array_elements(s.data) with ordinality as x(r, o)
+  where s.app_key = 'attendance' and lower(s.name) in ('employees', 'staff', 'কর্মকর্তাবৃন্দ', 'কর্মকর্তা') and x.o > 1 and jsonb_typeof(r) = 'array'
+    and coalesce(r ->> 1, '') <> '' and coalesce(r ->> 0, '') !~ '^u-' and not (lower(r ->> 1) = any(ids)) and (r ->> 1) !~* '\(left ' and not public.scs_rekeyed('attendance', r ->> 1, r ->> 2);
+  -- Leave: Employee List [SL, Name, Designation, Mobile, ID, …]
+  select out || coalesce(jsonb_agg(jsonb_build_object('app', 'leave', 'id', r ->> 4, 'name', r ->> 1)), '[]'::jsonb) into out
+  from public.gas_sheets s, jsonb_array_elements(s.data) with ordinality as x(r, o)
+  where s.app_key = 'leave' and s.name = 'Employee List' and x.o > 1 and jsonb_typeof(r) = 'array'
+    and coalesce(r ->> 4, '') <> '' and not (lower(r ->> 4) = any(ids)) and (r ->> 4) !~* '\(left ' and not public.scs_rekeyed('leave', r ->> 4, r ->> 1);
+  -- Daily Expense: Employees [EmpID, Name, …]
+  select out || coalesce(jsonb_agg(jsonb_build_object('app', 'daily-expense', 'id', r ->> 0, 'name', r ->> 1)), '[]'::jsonb) into out
+  from public.gas_sheets s, jsonb_array_elements(s.data) with ordinality as x(r, o)
+  where s.app_key = 'daily-expense' and s.name = 'Employees' and x.o > 1 and jsonb_typeof(r) = 'array'
+    and coalesce(r ->> 0, '') <> '' and not (lower(r ->> 0) = any(ids)) and (r ->> 0) !~* '\(left ' and not public.scs_rekeyed('daily-expense', r ->> 0, r ->> 1);
+  -- Chemical Order: বিক্রেতার নাম (DB_Sellers [ID, Seller Name, …])
+  -- v31: সেলারের তালিকা (DB_Sellers) + অর্ডারে সত্যিই "Order By" এ যত নাম আছে (মান্থলি রিপোর্টের সেলার গোনার উৎস), একই নাম একবার;
+  --      যে নাম কোনো অ্যাকাউন্টের পুরো নামের সাথে হুবহু মেলে সেটা বাদ (ওটা আগেই মিলে আছে)
+  select out || coalesce(jsonb_agg(jsonb_build_object('app', 'chemical-order', 'id', '', 'name', z.nm)), '[]'::jsonb) into out
+  from (
+    select distinct on (btrim(n.nm)) btrim(n.nm) as nm from (
+      select r ->> 1 as nm
+        from public.gas_sheets s, jsonb_array_elements(s.data) with ordinality as x(r, o)
+       where s.app_key = 'chemical-order' and s.name = 'DB_Sellers' and x.o > 1 and jsonb_typeof(r) = 'array'
+      union all
+      select r ->> 16
+        from public.gas_sheets s, jsonb_array_elements(s.data) with ordinality as x(r, o)
+       where s.app_key = 'chemical-order' and s.name not like 'DB\_%' and x.o > 1 and jsonb_typeof(r) = 'array' and coalesce(r ->> 1, '') ~ '^\d{6}-\d+'
+    ) n
+    where coalesce(btrim(n.nm), '') <> ''
+      and not exists (select 1 from public.profiles p where btrim(coalesce(p.full_name, '')) = btrim(n.nm))
+      and not public.scs_rekeyed('chemical-order', '', btrim(n.nm))
+    order by btrim(n.nm)
+  ) z;
+  return out;
+end $$;
+revoke execute on function public.scs_emp_candidates() from public, anon;
+grant execute on function public.scs_emp_candidates() to authenticated;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 21; $$;
+
+-- =====================================================================
+--  28. v22: অ্যাপ রিসেট শুধু Super Admin (Admin Console → Master Backup → অ্যাপ বাছাই)
+--      অ্যাপের ⚙ মেনুতে আর ব্যাকআপ/রিসেট নেই; পুরনো রিসেট ফাংশন বন্ধ
+-- =====================================================================
+revoke execute on function public.scs_app_reset(text, text, text) from authenticated;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 22; $$;
+
+-- =====================================================================
+--  29. v23: এমপ্লয়ি ম্যানেজমেন্ট → মার্জ: যেকোনো দুজনকে বেছে এক করা
+--   থাকবে (keep) = এখনকার অ্যাকাউন্ট; মিশবে (drop) = পুরনো অ্যাকাউন্ট / সাবেক এমপ্লয়ি / অ্যাপের পুরনো রেকর্ড
+--   drop এর সব অ্যাপের ডাটা (হাজিরা, ছুটি, খরচ, বিক্রির নাম) keep এর নামে যায়; drop অ্যাকাউন্ট আর আলাদা থাকে না
+--   p_keep / p_drop = { "type": "acct"|"hist"|"legacy", "user_id", "hist_id", "app", "id", "name" }
+-- =====================================================================
+alter table public.profiles add column if not exists merged_into uuid;
+alter table public.employee_history add column if not exists merged_into uuid;
+alter table public.employee_history add column if not exists merged_at timestamptz;
+
+create or replace function public.scs_emp_merge2(p_keep jsonb, p_drop jsonb) returns jsonb
+language plpgsql security definer set search_path = public as $$
+declare
+  kt text := coalesce(p_keep ->> 'type', ''); dt text := coalesce(p_drop ->> 'type', '');
+  kp public.profiles; dp public.profiles; kh public.employee_history; dh public.employee_history;
+  kkey text; kname text; kapps text[]; dname text; dkeys text[] := '{}'; dapps text[]; k text; n int := 0; ban uuid;
+  allapps text[] := array['attendance', 'leave', 'daily-expense'];
+begin
+  if not public.is_super_admin() then raise exception 'Super Admin access required'; end if;
+  -- যে থাকবে
+  if kt = 'acct' then
+    select * into kp from public.profiles where id = (p_keep ->> 'user_id')::uuid;
+    if kp.id is null then raise exception 'Account not found'; end if;
+    kkey := coalesce(kp.employee_id, (select h.archive_key from public.employee_history h where h.user_id = kp.id and h.archive_key is not null order by h.id desc limit 1), kp.former_employee_id);
+    kname := coalesce(nullif(trim(kp.full_name), ''), kp.email); kapps := null;
+  elsif kt = 'hist' then
+    select * into kh from public.employee_history where id = (p_keep ->> 'hist_id')::bigint;
+    if kh.id is null then raise exception 'Record not found'; end if;
+    kkey := coalesce(kh.archive_key, kh.employee_id); kname := kh.full_name; kapps := null;
+  elsif kt = 'legacy' then
+    kkey := nullif(trim(coalesce(p_keep ->> 'id', '')), ''); kname := trim(coalesce(p_keep ->> 'name', '')); kapps := array[p_keep ->> 'app'];
+  else raise exception 'Unknown keep type'; end if;
+  -- যে মিশে যাবে
+  if dt = 'acct' then
+    select * into dp from public.profiles where id = (p_drop ->> 'user_id')::uuid for update;
+    if dp.id is null then raise exception 'Account not found'; end if;
+    if kt = 'acct' and dp.id = kp.id then raise exception 'Choose two different people. / দুজন আলাদা মানুষ বাছুন।'; end if;
+    if dp.id = auth.uid() then raise exception 'Your own account cannot be merged away. Keep your own account. / নিজের অ্যাকাউন্ট মিশিয়ে ফেলা যায় না — নিজেরটা রাখুন।'; end if;
+    dname := coalesce(nullif(trim(dp.full_name), ''), dp.email);
+    dkeys := array_remove(array[dp.employee_id, dp.former_employee_id], null)
+          || coalesce((select array_agg(x) from (select distinct unnest(array[h.archive_key, h.employee_id]) x from public.employee_history h where h.user_id = dp.id) z where x is not null), '{}');
+    dapps := allapps;
+  elsif dt = 'hist' then
+    select * into dh from public.employee_history where id = (p_drop ->> 'hist_id')::bigint for update;
+    if dh.id is null then raise exception 'Record not found'; end if;
+    if kt = 'hist' and dh.id = kh.id then raise exception 'Choose two different people. / দুজন আলাদা মানুষ বাছুন।'; end if;
+    dname := dh.full_name; dkeys := array_remove(array[dh.archive_key, dh.employee_id], null); dapps := allapps;
+  elsif dt = 'legacy' then
+    dname := trim(coalesce(p_drop ->> 'name', '')); dkeys := array_remove(array[nullif(trim(coalesce(p_drop ->> 'id', '')), '')], null); dapps := array[p_drop ->> 'app'];
+  else raise exception 'Unknown drop type'; end if;
+
+  if coalesce(kkey, '') = '' and exists (select 1 from unnest(dapps) a where a <> 'chemical-order') and array_length(dkeys, 1) > 0 then
+    raise exception 'The person who stays has no Employee ID yet. Give them an Employee ID first. / যে থাকবেন তার Employee ID নেই — আগে Employee ID দিন।';
+  end if;
+  -- অ্যাপের ডাটা: পুরনো ID গুলো -> থাকার জনের ID
+  foreach k in array dkeys loop
+    continue when k is null or lower(k) = lower(coalesce(kkey, ''));
+    insert into public.emp_rekeys (kind, from_key, to_key, from_name, to_name, user_id, apps, note, created_by)
+    values ('merge', k, kkey, coalesce(dname, ''), coalesce(kname, ''), case when kt = 'acct' then kp.id end,
+            (select array_agg(a) from unnest(dapps) a where a <> 'chemical-order'), 'employee merge', auth.uid());
+    n := n + 1;
+  end loop;
+  -- বিক্রির নাম (Chemical Order এর "Order By" আর বিক্রেতার তালিকা)
+  if coalesce(dname, '') <> '' and coalesce(kname, '') <> '' and dname <> kname   -- v27: শুধু বড়-ছোট হাতের অক্ষরে আলাদা হলেও (Malay ↔ MALAY) মেলায়
+     and (dt <> 'legacy' or dapps @> array['chemical-order']) then
+    insert into public.emp_rekeys (kind, from_key, to_key, from_name, to_name, user_id, apps, note, created_by)
+    values ('name', '', '', dname, kname, case when kt = 'acct' then kp.id end, array['chemical-order'], 'employee merge (name)', auth.uid());
+    n := n + 1;
+  end if;
+  -- মিশে যাওয়া অ্যাকাউন্ট: আর আলাদা থাকে না (লগইন বন্ধ, অ্যাক্সেস বাদ), ডকুমেন্ট আর যোগদানের তারিখ থাকার জনের কাছে
+  if dt = 'acct' then
+    update public.profiles set status = 'disabled', is_super_admin = false, employee_id = null,
+      former_employee_id = coalesce(dp.employee_id, dp.former_employee_id), merged_into = case when kt = 'acct' then kp.id end,
+      left_at = coalesce(left_at, now())
+    where id = dp.id;
+    delete from public.app_access where user_id = dp.id;
+    delete from public.push_subscriptions where user_id = dp.id;
+    delete from public.notifications where user_id = dp.id;
+    update public.employee_history set merged_into = case when kt = 'acct' then kp.id end, merged_at = now() where user_id = dp.id;
+    if kt = 'acct' then
+      update public.profile_documents set user_id = kp.id where user_id = dp.id;
+      update public.profiles set joined_on = least(coalesce(joined_on, dp.joined_on), coalesce(dp.joined_on, joined_on)),
+        phone = case when coalesce(phone, '') = '' then dp.phone else phone end,
+        photo_url = case when coalesce(photo_url, '') = '' then dp.photo_url else photo_url end
+      where id = kp.id;
+    end if;
+    ban := dp.id;
+  elsif dt = 'hist' then
+    update public.employee_history set merged_into = case when kt = 'acct' then kp.id end, merged_at = now() where id = dh.id;
+    if kt = 'acct' and dh.joined_on is not null then update public.profiles set joined_on = least(coalesce(joined_on, dh.joined_on), dh.joined_on) where id = kp.id; end if;
+  end if;
+  insert into public.audit_log (app_key, table_name, entity, record_ref, action, old_data, new_data, actor_id, actor_email, actor_name)
+  select 'core', 'profiles', 'User', coalesce(kname, ''), 'Edit', jsonb_build_object('merged', p_drop), jsonb_build_object('into', p_keep, 'employee_id', kkey),
+         auth.uid(), a.email, a.full_name from public.profiles a where a.id = auth.uid();
+  return jsonb_build_object('ok', true, 'moves', n, 'ban', ban, 'key', kkey);
+end $$;
+revoke execute on function public.scs_emp_merge2(jsonb, jsonb) from public, anon;
+grant execute on function public.scs_emp_merge2(jsonb, jsonb) to authenticated;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 23; $$;
+
+-- =====================================================================
+--  30. v25: মার্জ করার পর সাথে সাথে এক — "পুরনো রেকর্ড" তালিকায় আর আলাদা দেখায় না
+--      (অ্যাপের ভেতরের ডাটা অ্যাপ খুললেই মিলে যায়)
+-- =====================================================================
+create or replace function public.scs_rekeyed(p_app text, p_key text, p_name text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.emp_rekeys k where (k.apps is null or p_app = any(k.apps)) and (
+    (coalesce(p_key, '') <> '' and k.kind in ('merge', 'left') and lower(k.from_key) = lower(p_key)) or
+    (coalesce(p_key, '') = '' and k.kind = 'name' and lower(k.from_name) = lower(coalesce(p_name, '')))));
+$$;
+revoke execute on function public.scs_rekeyed(text, text, text) from public, anon;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 25; $$;
+
+-- =====================================================================
+--  31. v26: কালেকশন অ্যাপ নিজেই টাকা আনে (অন্য অ্যাপ সেখানে লেখে না)
+--      Collection → Projects আর Monthly Report পড়তে পারে
+-- =====================================================================
+insert into public.gas_links (from_app, to_app, can_write, note) values
+  ('collection', 'monthly-report', false, 'Collection reads chemical sales collections from the monthly report'),
+  ('collection', 'projects',       false, 'Collection reads project collections (new ones + the queue from "Send all now")')
+on conflict (from_app, to_app) do update set note = excluded.note;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 26; $$;
+
+-- =====================================================================
+--  32. v27: বড় ব্যাকআপ কখনো যেন আটকে না যায়
+--      সার্ভার ব্যাকআপটা ছোট ছোট ধাপে করে, কোথায় থামল সেটা sys_settings 'bkjob:<id>' এ রাখে।
+--      কোনো ধাপ মাঝপথে থেমে গেলে (৪ মিনিট সাড়া নেই) এখান থেকে শেষ জায়গা থেকে আবার চালু হয় (৮ বার পর্যন্ত)।
+--      (মার্জ: শুধু বড়-ছোট হাতের পার্থক্যের নামও এক করা — scs_emp_merge2 উপরে আপডেট হয়েছে)
+-- =====================================================================
+create or replace function public.scs_backup_check() returns int
+language plpgsql security definer set search_path = public, extensions as $$
+declare r record; n int := 0; st int; body text; err text; tout boolean; js jsonb; api jsonb; k text;
+begin
+  for r in select id, req, at from public.sys_backup_runs where ok is null and at > now() - interval '2 days' loop
+    -- ধাপে ধাপে চলা ব্যাকআপ: সাড়া না থাকলে আবার চালু
+    select value into js from public.sys_settings where key = 'bkjob:' || r.id;
+    if js is not null then
+      if coalesce((js ->> 'beat')::timestamptz, r.at) < now() - interval '4 minutes' then
+        if coalesce((js ->> 'kicks')::int, 0) < 8 then
+          select value into api from public.sys_settings where key = 'api';
+          select value into k from public.sys_secrets where key = 'cron_key';
+          update public.sys_settings set value = value || jsonb_build_object('kicks', coalesce((js ->> 'kicks')::int, 0) + 1, 'beat', now())
+           where key = 'bkjob:' || r.id;
+          if coalesce(api ->> 'url', '') <> '' then
+            perform net.http_post(url := (api ->> 'url') || '?fn=backup_drive',
+              body := jsonb_build_object('cronKey', coalesce(k, ''), 'job', r.id),
+              headers := jsonb_build_object('Content-Type', 'application/json', 'apikey', coalesce(api ->> 'anon', ''))
+                         || case when coalesce(api ->> 'anon', '') like 'eyJ%' then jsonb_build_object('Authorization', 'Bearer ' || (api ->> 'anon')) else '{}'::jsonb end,
+              timeout_milliseconds := 20000);
+          end if;
+        else
+          update public.sys_backup_runs set ok = false,
+            error = 'The server stopped many times before finishing: ' || coalesce(js ->> 'last_err', 'no answer') ||
+                    ' / সার্ভার বারবার থেমে গেছে — Edge Function নতুন করে Deploy করে আবার চেষ্টা করুন।'
+          where id = r.id;
+          delete from public.sys_settings where key = 'bkjob:' || r.id;
+          n := n + 1;
+        end if;
+      end if;
+      continue;
+    end if;
+    st := null; body := null; err := null; tout := false;
+    if r.req is not null then
+      begin
+        execute 'select status_code, left(coalesce(content, ''''), 300), error_msg, coalesce(timed_out, false) from net._http_response where id = $1'
+          into st, body, err, tout using r.req;
+      exception when others then null;
+      end;
+    end if;
+    if st is not null and st not in (200, 202) then
+      update public.sys_backup_runs set ok = false,
+        error = 'Server ' || st || ': ' || coalesce(nullif(body, ''), err, '') ||
+                case when st = 404 then ' — the Edge Function name in config.js (API_FUNCTION) does not match Supabase.' when st = 401 then ' — run supabase/schema.sql again and redeploy the Edge Function.' else '' end
+      where id = r.id; n := n + 1;
+    elsif err is not null and not tout then
+      update public.sys_backup_runs set ok = false, error = 'Could not reach the server: ' || err where id = r.id; n := n + 1;
+    elsif r.at < now() - interval '25 minutes' then
+      update public.sys_backup_runs set ok = false,
+        error = 'The server stopped before finishing. Redeploy the Edge Function (supabase/functions/scs-api) with the latest code. / সার্ভার শেষ করার আগেই থেমে গেছে — Edge Function নতুন কোড দিয়ে Deploy করুন।'
+      where id = r.id; n := n + 1;
+    end if;
+  end loop;
+  -- পুরনো/অনাথ কাজের অবস্থা মুছে ফেলা
+  delete from public.sys_settings s where s.key like 'bkjob:%'
+    and not exists (select 1 from public.sys_backup_runs b where 'bkjob:' || b.id = s.key and b.ok is null);
+  return n;
+end $$;
+revoke execute on function public.scs_backup_check() from public, anon, authenticated;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 27; $$;
+
+-- v31: Activity Log ছোট রাখা (audit_trigger উপরে আপডেট হয়েছে; শুধু এটুকু চাইলে supabase/fix-log-size.sql)
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 28; $$;
+
+-- v32: অল্প লগ (শেষ ৩০ দিন, সর্বোচ্চ ৩,০০০) — সেটিং একবারই বসে; পরে Admin Console থেকে বদলালে আর ফেরে না
+do $$
+begin
+  if not exists (select 1 from public.sys_settings where key = 'small_log_v32') then
+    insert into public.sys_settings (key, value) values ('audit_retention', jsonb_build_object('on', true, 'days', 30, 'max', 3000))
+    on conflict (key) do update set value = excluded.value;
+    insert into public.sys_settings (key, value) values ('small_log_v32', 'true'::jsonb) on conflict (key) do nothing;
+  end if;
+end $$;
+
+-- ২) ছাঁটার কাজ: পুরনো দিন + সর্বোচ্চ সংখ্যা + ডাটাবেসের নিজের চলার লগ
+create or replace function public.scs_audit_retention_run() returns int
+language plpgsql security definer set search_path = public as $$
+declare c jsonb; n int := 0; m int; keep_max int; cut bigint;
+begin
+  select value into c from public.sys_settings where key = 'audit_retention';
+  -- প্রতি মিনিটের কাজগুলোর নিজস্ব লগ (জমতে থাকে) — শুধু ৩ দিন
+  begin execute 'delete from cron.job_run_details where end_time < now() - interval ''3 days'''; exception when others then null; end;
+  if c is null or not coalesce((c ->> 'on')::boolean, false) then return 0; end if;
+  delete from public.audit_log where at < now() - make_interval(days => greatest(1, coalesce((c ->> 'days')::int, 30)));
+  get diagnostics n = row_count;
+  keep_max := greatest(500, coalesce((c ->> 'max')::int, 3000));
+  select id into cut from public.audit_log order by id desc offset keep_max limit 1;
+  if cut is not null then
+    delete from public.audit_log where id <= cut;
+    get diagnostics m = row_count; n := n + m;
+  end if;
+  return n;
+end $$;
+revoke execute on function public.scs_audit_retention_run() from public, anon, authenticated;
+
+-- ৩) প্রতিদিন রাত ৩:১৭ (ঢাকা)
+do $$
+begin
+  begin perform cron.unschedule('scs-audit-retention'); exception when others then null; end;
+  begin perform cron.schedule('scs-audit-retention', '17 21 * * *', 'select public.scs_audit_retention_run()');
+  exception when others then raise notice 'Log clean-up job not scheduled (enable pg_cron): %', sqlerrm;
+  end;
+end $$;
+
+create or replace function public.scs_schema_version() returns int
+language sql immutable as $$ select 29; $$;
 -- =====================================================================
 --  10. প্রথম সুপার অ্যাডমিন বানানো (একবারই)
 --  প্রথমে ওয়েবসাইটে নিজের ইমেইল দিয়ে Sign up করুন, তারপর নিচের লাইনে
@@ -1678,6 +4205,93 @@ update public.profiles set is_employee = is_employee where status = 'active';
 --  (লাইনের শুরুতে -- থাকলে সেটা চলে না — New query তে -- ছাড়া পেস্ট করুন)
 --
 --  insert into public.profiles (id, email, status, is_super_admin)
---  select id, email, 'active', true from auth.users where lower(email) = lower('scssouravmridha@gmail.com')
+--  select id, email, 'active', true from auth.users where lower(email) = lower('your-email@example.com')
 --  on conflict (id) do update set status = 'active', is_super_admin = true;
 -- =====================================================================
+
+
+-- =====================================================================
+--  v31: হাজিরা ও স্যালারি শিটের অনুমতি (Admin Console → Employees → ম্যানেজ)
+--   att_enabled    = হাজিরা দিতে পারবে / Attendance অ্যাপের কর্মী তালিকায় থাকবে
+--   salary_enabled = মান্থলি স্যালারি শিটে নাম যাবে
+--  (কোম্পানির মালিক/অ্যাডমিনদের দুটোই বন্ধ রাখা যায়) — বারবার Run করলেও সমস্যা নেই
+-- =====================================================================
+alter table public.profiles add column if not exists att_enabled boolean not null default true;
+alter table public.profiles add column if not exists salary_enabled boolean not null default true;
+
+create or replace function public.scs_profile_flags_guard() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  if not public.is_super_admin() and coalesce(current_setting('scs.sys', true), '') <> '1' then
+    new.att_enabled := old.att_enabled; new.salary_enabled := old.salary_enabled;
+  end if;
+  return new;
+end $$;
+drop trigger if exists scs_profile_flags_guard on public.profiles;
+create trigger scs_profile_flags_guard before update on public.profiles for each row execute function public.scs_profile_flags_guard();
+
+drop function if exists public.scs_app_employees(text);
+create or replace function public.scs_app_employees(p_app text)
+returns table (user_id uuid, employee_id text, full_name text, phone text, email text, photo_url text, designation text, department text, app_role text, created_at timestamptz, att_enabled boolean, salary_enabled boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.employee_id, coalesce(nullif(trim(p.full_name), ''), p.email), p.phone, p.email, p.photo_url, p.designation, p.department,
+         case when p.is_super_admin then 'admin' else (select a.role from public.app_access a where a.user_id = p.id and a.app_key = p_app) end,
+         p.created_at, p.att_enabled, p.salary_enabled
+  from public.profiles p
+  where public.has_app(p_app) and p.status = 'active' and p.is_employee and p.employee_id is not null
+  order by p.created_at;
+$$;
+revoke execute on function public.scs_app_employees(text) from public, anon;
+grant execute on function public.scs_app_employees(text) to authenticated;
+
+
+-- =====================================================================
+--  v31b: সেলারের নাম মেলানো ঠিক করা — Run করুন (বারবার Run করলেও সমস্যা নেই)
+--   ১) মার্জ তালিকায় বড়-ছোট হাতের অক্ষরে আলাদা নামও আসবে (Sabuj ↔ SABUJ), শুধু হুবহু একই নাম বাদ
+--   ২) মান্থলি রিপোর্টও সেলারের নাম মেলানোর নিয়মগুলো (kind = 'name') পায়
+-- =====================================================================
+create or replace function public.scs_emp_rekeys(p_app text)
+returns table (id bigint, kind text, from_key text, to_key text, from_name text, to_name text, user_id uuid)
+language sql stable security definer set search_path = public as $$
+  select k.id, k.kind, k.from_key, k.to_key, k.from_name, k.to_name, k.user_id from public.emp_rekeys k
+  where public.has_app(p_app)
+    and (k.apps is null or p_app = any(k.apps) or (p_app = 'monthly-report' and k.kind = 'name' and 'chemical-order' = any(k.apps)))
+  order by k.id;
+$$;
+revoke execute on function public.scs_emp_rekeys(text) from public, anon;
+grant execute on function public.scs_emp_rekeys(text) to authenticated;
+
+-- v31c: হাজিরা/স্যালারি/অর্ডার — "Employee Attendance এ দেখাবে" বন্ধ থাকলেও (মালিক/অ্যাডমিন) Attendance, Monthly Report, Chemical Order এ তাদের পাওয়া যায়
+--       (Attendance ও স্যালারিতে att_enabled / salary_enabled = false হয়ে বাদ যায়; Chemical Order এ নাম বাছাইয়ে থাকে)
+drop function if exists public.scs_app_employees(text);
+create or replace function public.scs_app_employees(p_app text)
+returns table (user_id uuid, employee_id text, full_name text, phone text, email text, photo_url text, designation text, department text, app_role text, created_at timestamptz, att_enabled boolean, salary_enabled boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.employee_id, coalesce(nullif(trim(p.full_name), ''), p.email), p.phone, p.email, p.photo_url, p.designation, p.department,
+         case when p.is_super_admin then 'admin' else (select a.role from public.app_access a where a.user_id = p.id and a.app_key = p_app) end,
+         p.created_at, (p.att_enabled and p.is_employee), (p.salary_enabled and p.is_employee)
+  from public.profiles p
+  where public.has_app(p_app) and p.status = 'active' and p.employee_id is not null
+    and (p.is_employee or p_app in ('attendance', 'monthly-report', 'chemical-order'))
+  order by p.created_at;
+$$;
+revoke execute on function public.scs_app_employees(text) from public, anon;
+grant execute on function public.scs_app_employees(text) to authenticated;
+
+
+-- v31d: Attendance / Monthly Report / Chemical Order এ মালিক-অ্যাডমিনরাও পাওয়া যায় (হাজিরা ও স্যালারিতে বন্ধ থাকলে বাদ),
+--       Leave এ শুধু Super Admin রা (অ্যাপ্রুভার হিসেবে); is_super / is_employee কলাম যোগ
+drop function if exists public.scs_app_employees(text);
+create or replace function public.scs_app_employees(p_app text)
+returns table (user_id uuid, employee_id text, full_name text, phone text, email text, photo_url text, designation text, department text, app_role text, created_at timestamptz, att_enabled boolean, salary_enabled boolean, is_super boolean, is_employee boolean)
+language sql stable security definer set search_path = public as $$
+  select p.id, p.employee_id, coalesce(nullif(trim(p.full_name), ''), p.email), p.phone, p.email, p.photo_url, p.designation, p.department,
+         case when p.is_super_admin then 'admin' else (select a.role from public.app_access a where a.user_id = p.id and a.app_key = p_app) end,
+         p.created_at, (p.att_enabled and p.is_employee), (p.salary_enabled and p.is_employee), p.is_super_admin, p.is_employee
+  from public.profiles p
+  where public.has_app(p_app) and p.status = 'active' and p.employee_id is not null
+    and (p.is_employee or p_app in ('attendance', 'monthly-report', 'chemical-order') or (p_app = 'leave' and p.is_super_admin))
+  order by p.created_at;
+$$;
+revoke execute on function public.scs_app_employees(text) from public, anon;
+grant execute on function public.scs_app_employees(text) to authenticated;
