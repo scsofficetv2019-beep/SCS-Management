@@ -1,0 +1,100 @@
+/* SCS Daily Visit — ui.css (Daily Expense এর ডিজাইন) এর বাইরে যেটুকু লাগে */
+.av{width:40px;height:40px;border-radius:999px;object-fit:cover;background:#fce7f3;color:#db2777;font-weight:900;display:inline-flex;align-items:center;justify-content:center;flex:none;border:1px solid #f9a8d4}
+.av.sm{width:28px;height:28px;font-size:11px}
+.dv-form{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px}
+.dv-form>div{grid-column:span 4;min-width:0}
+.dv-form>.s2{grid-column:span 2}.dv-form>.s6{grid-column:span 6}.dv-form>.s12{grid-column:span 12}
+@media (max-width:640px){.dv-form>div,.dv-form>.s12{grid-column:span 12}.dv-form>.s2{grid-column:span 4}.dv-form>.s6{grid-column:span 8}}
+.dv-tw{overflow-x:auto}
+.dv-t{width:100%;border-collapse:collapse;font-size:12px}
+.dv-t th,.dv-t td{border:1px solid #e2e8f0;padding:6px 8px;text-align:left;vertical-align:top}
+.dv-t th{background:#fdf2f8;font-size:10.5px;text-transform:uppercase;color:#9d174d;white-space:nowrap}
+.dv-t .c{text-align:center}
+.dv-t tr[data-act]{cursor:pointer}
+.dv-t tbody tr[data-act]:hover{background:#fdf2f8}
+.dark .dv-t th,.dark .dv-t td{border-color:#334155}
+.dark .dv-t th{background:#1e293b;color:#f9a8d4}
+.dark .dv-t tbody tr[data-act]:hover{background:#1e293b}
+.dv-pre{white-space:pre-wrap;word-break:break-word}
+.dv-sel{max-width:210px}
+/* ui.css এ নেই এমন কয়েকটা ক্লাস */
+.mt-3{margin-top:.75rem}
+.leading-relaxed{line-height:1.625}
+.opacity-70{opacity:.7}
+.border-slate-200\/70{border-color:rgba(226,232,240,.7)}
+.from-amber-500{--tw-gradient-from:#f59e0b;--tw-gradient-stops:var(--tw-gradient-via-stops,var(--tw-gradient-position),var(--tw-gradient-from) var(--tw-gradient-from-position),var(--tw-gradient-to) var(--tw-gradient-to-position))}
+.from-violet-600{--tw-gradient-from:#7c3aed;--tw-gradient-stops:var(--tw-gradient-via-stops,var(--tw-gradient-position),var(--tw-gradient-from) var(--tw-gradient-from-position),var(--tw-gradient-to) var(--tw-gradient-to-position))}
+.to-fuchsia-600{--tw-gradient-to:#c026d3;--tw-gradient-stops:var(--tw-gradient-via-stops,var(--tw-gradient-position),var(--tw-gradient-from) var(--tw-gradient-from-position),var(--tw-gradient-to) var(--tw-gradient-to-position))}
+#print-area .ph{text-align:center;margin-bottom:8px;border-bottom:2px solid #db2777;padding-bottom:6px;color:#000}
+#print-area .ph h1{margin:0;font-size:18px;font-weight:900}
+#print-area .ph p{margin:2px 0 0;font-size:11px}
+@page{size:A4 landscape;margin:10mm}
+@media print{
+  #print-area{color:#000}
+  #print-area .dv-t{font-size:10.5px}
+  #print-area .dv-t th,#print-area .dv-t td{border:1px solid #999;padding:4px 6px;color:#000}
+  #print-area .dv-t th{background:#fce7f3;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  #print-area .dv-t tr{break-inside:avoid;page-break-inside:avoid}
+  #print-area .dv-t thead{display:table-header-group}
+  #print-area .av{width:22px;height:22px;font-size:9px}
+}
+
+/* v70: একজনের একদিনের ভিজিট একসাথে, প্রতিটা তথ্যের নাম লেখা */
+.dv-day{overflow:hidden}
+.dv-day>header{display:flex;flex-wrap:wrap;align-items:center;gap:8px;padding:6px 10px;background:#fdf2f8;border-bottom:2px solid #db2777}
+.dark .dv-day>header{background:#3b0a24}
+.dv-who{display:flex;flex-direction:column;margin-right:auto;min-width:0}.dv-who b{font-size:13px}.dv-who small,.dv-dt small{font-size:10px;opacity:.65}
+.dv-dt{display:flex;flex-direction:column;text-align:right}.dv-dt b{font-size:12px;white-space:nowrap}
+.dv-pill{font-size:11px;font-weight:800;padding:3px 8px;border-radius:999px;background:#0f172a;color:#fff;white-space:nowrap}.dv-pill.cost{background:#047857}
+.dv-v{padding:7px 10px}.dv-v+.dv-v{border-top:1px solid rgba(148,163,184,.5)}
+.dv-vh{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.dv-no{width:24px;height:24px;border-radius:50%;background:#db2777;color:#fff;font-size:11px;font-weight:800;display:flex;align-items:center;justify-content:center;flex:none}
+.dv-pn{flex:1;min-width:140px}.dv-pn span,.dv-c>span,.dv-note>span,.dv-ent span{display:block;font-size:9.5px;font-weight:700;text-transform:uppercase;letter-spacing:.03em;opacity:.55}
+.dv-pn b{font-size:14px;word-break:break-word}
+.dv-time{font-size:11px;font-weight:700;white-space:nowrap}.dv-acts{display:flex;gap:4px;align-items:center}
+.dv-g{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;margin-top:5px;background:rgba(148,163,184,.35);border:1px solid rgba(148,163,184,.35);border-radius:8px;overflow:hidden}
+.dv-c{background:#fff;padding:3px 8px;min-width:0}.dark .dv-c{background:#0f172a}
+.dv-c b{display:block;font-size:12px;font-weight:600;word-break:break-word}.dv-c small{font-weight:400;opacity:.65}.dv-c i{opacity:.35;font-style:normal}.dv-c a{color:#db2777}
+.dv-note{margin-top:5px}.dv-note p{font-size:12px;line-height:1.45;margin:0}
+.dv-ent{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:5px;padding:4px 8px;border-radius:8px;border:1px solid rgba(4,120,87,.35);background:rgba(16,185,129,.07)}
+.dv-ent>div:first-child{flex:1;min-width:150px}
+.dv-ent em{display:inline-block;font-style:normal;font-size:12px;font-weight:600;margin:0 10px 0 0}.dv-ent em small{font-weight:400;opacity:.65}
+.dv-amt{text-align:right}.dv-amt b{font-size:14px;color:#047857}.dark .dv-amt b{color:#34d399}
+.dv-t .r{text-align:right;white-space:nowrap}
+.dv-t tr.dv-grp td{background:rgba(219,39,119,.1);font-size:12px}
+.dv-t tr.dv-tot td{font-weight:800;background:rgba(148,163,184,.2)}
+.dv-t tr.dv-sub td{font-size:11px;background:rgba(148,163,184,.08)}
+.dv-entf{border:1px dashed rgba(4,120,87,.5);border-radius:10px;padding:4px 10px 8px;margin-top:8px;min-width:0}
+.dv-entf legend{font-size:11px;font-weight:800;padding:0 4px;color:#047857}.dark .dv-entf legend{color:#34d399}
+.dv-gr{display:flex;gap:6px;align-items:center;margin-bottom:5px}.dv-gr select{flex:none;width:112px;height:32px}.dv-gr input{flex:1;min-width:0}
+.dv-addg{display:flex;flex-wrap:wrap;gap:5px;margin-bottom:6px}
+.dv-costin{max-width:320px}
+@media (max-width:639px){.dv-nav.g4{grid-template-columns:repeat(4,minmax(0,1fr))}.dv-nav.g5{grid-template-columns:repeat(5,minmax(0,1fr))}.dv-nav.g6{grid-template-columns:repeat(3,minmax(0,1fr))}.dv-nav button{white-space:normal;text-align:center}}
+@media print{.dv-day>header,.dv-pill{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+
+/* v71: স্পষ্ট ঘর আর বর্ডার */
+#body input:not([type=checkbox]):not([type=radio]):not([data-x="dashdate"]),#body select,#body textarea{border:1.5px solid #64748b!important;background:#fff;color:#0f172a}
+#body input:focus:not([data-x="dashdate"]),#body select:focus,#body textarea:focus{border-color:#db2777!important;box-shadow:0 0 0 3px rgba(219,39,119,.2)}
+.dark #body input:not([type=checkbox]):not([type=radio]):not([data-x="dashdate"]),.dark #body select,.dark #body textarea{border-color:#94a3b8!important;background:#1e293b;color:#f8fafc}
+#body label{color:#0f172a;font-weight:800}.dark #body label{color:#f1f5f9}
+#form{background:#f1f5f9;border:1.5px solid #94a3b8}.dark #form{background:#0f172a;border-color:#475569}
+#body section.dv-day,#body .dv-day.one{border:1.5px solid #94a3b8}.dark #body section.dv-day,.dark #body .dv-day.one{border-color:#475569}
+.dv-v+.dv-v{border-top:2px solid #94a3b8}
+.dv-g{background:#94a3b8;border-color:#94a3b8}.dark .dv-g{background:#475569;border-color:#475569}
+.dv-pn span,.dv-c>span,.dv-note>span,.dv-ent span{opacity:1;color:#475569}.dark .dv-pn span,.dark .dv-c>span,.dark .dv-note>span,.dark .dv-ent span{color:#cbd5e1}
+.dv-who small,.dv-dt small,.dv-c small{opacity:.9}.dv-c i{opacity:.7}
+.dv-t th,.dv-t td{border-color:#94a3b8}.dark .dv-t th,.dark .dv-t td{border-color:#475569}
+.dv-autosl{height:34px;display:flex;align-items:center;justify-content:center;border-radius:12px;border:1.5px dashed #db2777;background:#fdf2f8;color:#9d174d;font-weight:900;font-size:15px}
+.dv-seen{display:inline-flex;align-items:center;gap:3px;font-size:11px;font-weight:800;padding:2px 8px;border-radius:999px;background:#047857;color:#fff;white-space:nowrap}
+.dv-wait{font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;border:1px solid #94a3b8;color:#475569;white-space:nowrap}.dark .dv-wait{color:#cbd5e1}
+.dv-mark{font-size:11px;font-weight:800;padding:5px 10px;border-radius:9px;border:0;background:#047857;color:#fff;cursor:pointer;white-space:nowrap}
+.dv-cnt td,.dv-cnt th{white-space:nowrap}
+@media print{.dv-seen{-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+.dv-del{color:#be123c!important;border-color:#fda4af!important}
+.dv-del:hover{background:#ffe4e6!important}
+
+/* Client List (রঙ বাকি রিপোর্টের মতো — .dv-t) */
+.cl-t{min-width:640px}.cl-t th{text-align:center}.cl-t td.c{text-align:center;white-space:nowrap}.cl-t .cl-c{margin-bottom:6px}.cl-t .cl-c small{color:#64748b}.cl-t .cl-r{white-space:pre-wrap}.cl-tel{display:inline-block;color:#be185d;font-weight:700;text-decoration:none;padding:1px 0}.cl-tel:hover{text-decoration:underline}.dark .cl-tel{color:#f9a8d4}.cl-more{margin-top:4px;font-size:11px;font-weight:700;color:#be185d;cursor:pointer;background:none;border:0;padding:0}.cl-h{margin-top:6px;border-top:1px dashed #94a3b8;padding-top:4px;font-size:12px}.cl-h>div{margin-bottom:6px}@media print{.cl-t{min-width:0}}
+.dv-paste{border:1px dashed #f9a8d4;border-radius:12px;padding:8px;background:rgba(253,242,248,.55)}.dark .dv-paste{border-color:#831843;background:rgba(131,24,67,.12)}
+/* v85: যেমন লেখা তেমন দেখানো */
+.dv-blk{white-space:pre-line;word-break:break-word}.dv-tel{display:inline-block;color:#be185d;font-weight:700;text-decoration:none;white-space:nowrap}.dv-tel:hover{text-decoration:underline}.dark .dv-tel{color:#f9a8d4}#print-area .dv-tel{color:#000;font-weight:400}.dv-g.dv-g2{grid-template-columns:repeat(2,minmax(0,1fr))}@media (max-width:640px){.dv-g.dv-g2{grid-template-columns:1fr}}.cl-t .cl-c+.cl-c{border-top:1px dashed #cbd5e1;padding-top:5px}

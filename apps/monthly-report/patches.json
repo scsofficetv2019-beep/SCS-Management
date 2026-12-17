@@ -1,0 +1,334 @@
+[
+    {
+        "find":  "var scsAdminOk_=function(pin){pin=String(pin==null?\"\":pin);if(window.__scsAdminHash)return scsSha256_(\"scs|\"+pin)===window.__scsAdminHash;return pin===\"2026\"};",
+        "replace":  "var scsUserOk_=function(v){return !!window.SCS_ROLE\u0026\u0026String(v==null?\"\":v).length\u003e=4};var scsAdminOk_=function(pin){return !!(window.SCS_CHECK_ADMIN_PIN\u0026\u0026window.SCS_CHECK_ADMIN_PIN(pin))};"
+    },
+    {
+        "find":  "return pin.length===L2||pin===`2019`\u0026\u0026role!==`admin`",
+        "replace":  "return pin.length===L2||scsUserOk_(pin)\u0026\u0026role!==`admin`"
+    },
+    {
+        "find":  "me2=e3=\u003ee3===`2019`?(n2(true)",
+        "replace":  "me2=e3=\u003escsUserOk_(e3)?(n2(true)"
+    },
+    {
+        "find":  "U=e3=\u003ee3===`2019`?",
+        "replace":  "U=e3=\u003escsUserOk_(e3)?"
+    },
+    {
+        "find":  ":e3===`2019`?ve2\u0026\u0026!ge2?",
+        "replace":  ":scsUserOk_(e3)?ve2\u0026\u0026!ge2?"
+    },
+    {
+        "find":  "if(!adminOnly\u0026\u0026v2===`2019`)",
+        "replace":  "if(!adminOnly\u0026\u0026scsUserOk_(v2))"
+    },
+    {
+        "find":  "if(v2===`2019`){if(ctx.verifyUserPin(v2))setOk(true);return}",
+        "replace":  "if(scsUserOk_(v2)\u0026\u0026!(window.SCS_ROLE===`admin`\u0026\u0026scsAdminOk_(v2))){if(ctx.verifyUserPin(v2))setOk(true);return}"
+    },
+    {
+        "find":  "setPin(v2);if(v2===`2019`)check(v2)",
+        "replace":  "setPin(v2);if(window.SCS_ROLE!==`admin`\u0026\u0026scsUserOk_(v2))check(v2)"
+    },
+    {
+        "find":  "if(pin===`2019`)return!ctx.isSelectedMonthPrevious",
+        "replace":  "if(scsUserOk_(pin))return!ctx.isSelectedMonthPrevious"
+    },
+    {
+        "find":  "let[t2,n2]=(0,_.useState)(()=\u003elocalStorage.getItem(ae)===`true`)",
+        "replace":  "let[t2,n2]=(0,_.useState)(()=\u003e!!window.SCS_ROLE)"
+    },
+    {
+        "find":  "he2=()=\u003e{n2(false),",
+        "replace":  "he2=()=\u003e{if(window.SCS){SCS.signOut();return}n2(false),"
+    },
+    {
+        "rx":  "children:\\(0,b\\.jsxDEV\\)\\(`button`,\\{type:`button`,onClick:\\(\\)=\u003eu2\\(\\),disabled:d2,.*?\\{fileName:H,lineNumber:226,columnNumber:11\\},void 0\\)",
+        "replace":  "children:null"
+    },
+    {
+        "rx":  "\\(0,b\\.jsxDEV\\)\\(`button`,\\{type:`button`,onClick:\\(\\)=\u003eg2\\(`integration`\\),.*?\\{fileName:H,lineNumber:239,columnNumber:9\\},void 0\\),",
+        "replace":  ""
+    },
+    {
+        "find":  "[h2,g2]=(0,_.useState)(`integration`)",
+        "replace":  "[h2,g2]=(0,_.useState)(`loans`)"
+    },
+    {
+        "find":  "`২. কর্মচারী লোন সেটআপ`:`2. Loan Setup`",
+        "replace":  "`১. কর্মচারী লোন সেটআপ`:`1. Loan Setup`"
+    },
+    {
+        "find":  "`৩. রবীন্দ্র সংগীত প্লেয়ার`:`3. Rabindra Sangeet`",
+        "replace":  "`২. রবীন্দ্র সংগীত প্লেয়ার`:`2. Rabindra Sangeet`"
+    },
+    {
+        "find":  "`৪. অ্যাপস স্ক্রিপ্ট কোড`:`4. Apps Script Deploy`",
+        "replace":  "`৩. অ্যাপস স্ক্রিপ্ট কোড`:`3. Apps Script Deploy`"
+    },
+    {
+        "find":  "`৫. লোগো, পারমিশন ও ব্যাকআপ`:`5. Logo, Control \u0026 Backup`",
+        "replace":  "`৪. লোগো, পারমিশন ও ব্যাকআপ`:`4. Logo, Control \u0026 Backup`"
+    },
+    {
+        "find":  "`গুগল শিট ইন্টিগ্রেশন, লোন মাস্টার, রবীন্দ্র সংগীত এবং অ্যাপস স্ক্রিপ্ট ডিপ্লয়মেন্ট`:`Google Sheets sync, Employee loans, Rabindra Sangeet \u0026 Apps Script`",
+        "replace":  "`লোন মাস্টার, রবীন্দ্র সংগীত, অ্যাপস স্ক্রিপ্ট, লোগো ও পারমিশন`:`Employee loans, Rabindra Sangeet, Apps Script, logo \u0026 permissions`"
+    },
+    {
+        "find":  "u4=c4+i4+n4+l3+(Number(e4.festivalBonus)||0)",
+        "replace":  "u4=c4+i4+n4+l3+(Number(e4.festivalBonus)||0)+(Number(e4.engConExpense)||0)"
+    },
+    {
+        "find":  "festivalBonus:Number(r5.festivalBonus)||0,",
+        "replace":  "festivalBonus:Number(r5.festivalBonus)||0,engConExpense:Number(r5.engConExpense)||0,"
+    },
+    {
+        "find":  "e3.festival+=Number(t3.festivalBonus)||0,",
+        "replace":  "e3.festival+=Number(t3.festivalBonus)||0,e3.engcon=(e3.engcon||0)+(Number(t3.engConExpense)||0),"
+    },
+    {
+        "find":  "`Additional Working Pay`,`Festival Bonus`,`Total Amount`",
+        "replace":  "`Additional Working Pay`,`Festival Bonus`,`Engineer \u0026 Contractor Tea-bill`,`Total Amount`"
+    },
+    {
+        "find":  "e4.festivalBonus||0,e4.totalAmount",
+        "replace":  "e4.festivalBonus||0,e4.engConExpense||0,e4.totalAmount"
+    },
+    {
+        "find":  "children:`Festival Bonus`}),",
+        "replace":  "children:`Festival Bonus`}),(0,b.jsxDEV)(`th`,{className:`py-2 px-1.5 border border-slate-600 w-16 text-right text-sky-300`,title:`ইঞ্জিনিয়ার ও কন্ট্রাক্টরের পেছনে খরচ — বেতনের সাথে পাবেন`,children:`Engr. \u0026 Cont. Tea Bill`}),"
+    },
+    {
+        "find":  "e3.festivalBonus\u003e0?O(e3.festivalBonus):`-`}),",
+        "replace":  "e3.festivalBonus\u003e0?O(e3.festivalBonus):`-`}),(0,b.jsxDEV)(`td`,{className:`py-1 px-1.5 text-right border border-slate-300 dark:border-slate-700 font-mono text-sky-700 dark:text-sky-300`,children:e3.engConExpense\u003e0?O(e3.engConExpense):`-`}),"
+    },
+    {
+        "find":  "children:c2.festival\u003e0?O(c2.festival):`-`}),",
+        "replace":  "children:c2.festival\u003e0?O(c2.festival):`-`}),(0,b.jsxDEV)(`td`,{className:`py-1.5 px-1.5 text-right border border-slate-400 font-mono`,children:c2.engcon\u003e0?O(c2.engcon):`-`}),"
+    },
+    {
+        "find":  "db:`ঈদ / পূজা বা অন্য উৎসবের বোনাস। নিট বেতন বাড়বে।`},",
+        "replace":  "db:`ঈদ / পূজা বা অন্য উৎসবের বোনাস। নিট বেতন বাড়বে।`},{k:`engConExpense`,en:`Engineer \u0026 Contractor Tea-bill`,bn:`ইঞ্জিনিয়ার ও কন্ট্রাক্টর টি-বিল`,mode:`add`,t:`num`,d:`Tea-bill this employee paid for engineers / contractors (purpose in the note). It is paid back with the salary, so Net Pay goes up.`,db:`এই কর্মী ইঞ্জিনিয়ার / কন্ট্রাক্টরকে চা খাওয়াতে যে টাকা খরচ করেছেন (কী কাজে — নোটে লিখুন)। বেতনের সাথে ফেরত পাবেন, তাই নিট বেতন বাড়বে।`},"
+    },
+    {
+        "find":  "note,by:window.__scsRole||``,at:new Date().toISOString()})",
+        "replace":  "note,by:(window.SCS\u0026\u0026SCS.me\u0026\u0026SCS.me.name)||window.__scsRole||``,byPhoto:(window.SCS\u0026\u0026SCS.me\u0026\u0026SCS.me.photo)||``,at:new Date().toISOString()})"
+    },
+    {
+        "find":  "i3={...e3,id:`c_${Date.now()}`,",
+        "replace":  "i3={...e3,by:e3.by||(window.SCS\u0026\u0026SCS.me\u0026\u0026SCS.me.name)||``,byPhoto:e3.byPhoto||(window.SCS\u0026\u0026SCS.me\u0026\u0026SCS.me.photo)||``,at:e3.at||new Date().toISOString(),id:`c_${Date.now()}`,"
+    },
+    {
+        "find":  "th(bn?`অ্যাকশন`:`Action`,`center`)",
+        "replace":  "th(bn?`কে দিয়েছেন`:`Entered by`),th(bn?`অ্যাকশন`:`Action`,`center`)"
+    },
+    {
+        "find":  "E2(`td`,null,it2.note||``),E2(`td`,{style:{textAlign:`center`,whiteSpace:`nowrap`}},E2(`button`",
+        "replace":  "E2(`td`,null,it2.note||``),E2(`td`,{style:{whiteSpace:`nowrap`}},function(){var r0=it2.raw||{},w0=String(r0.by||it2.by||``),ph=r0.byPhoto||``,at0=r0.at||it2.at||``;if(!w0)return E2(`span`,{className:`scs-muted`},`—`);return E2(`span`,{title:w0+(at0?` · `+new Date(at0).toLocaleString(`en-GB`):``),style:{display:`inline-flex`,alignItems:`center`,gap:`5px`,fontSize:`12px`}},ph?E2(`img`,{src:ph,alt:``,style:{width:`20px`,height:`20px`,borderRadius:`50%`,objectFit:`cover`}}):E2(`span`,{style:{width:`20px`,height:`20px`,borderRadius:`50%`,background:`#e0e7ff`,color:`#3730a3`,display:`inline-flex`,alignItems:`center`,justifyContent:`center`,fontWeight:800,fontSize:`11px`}},w0.trim().charAt(0).toUpperCase()),E2(`span`,{style:{maxWidth:`110px`,overflow:`hidden`,textOverflow:`ellipsis`}},w0))}()),E2(`td`,{style:{textAlign:`center`,whiteSpace:`nowrap`}},E2(`button`"
+    },
+    {
+        "find":  "colSpan:7,style:{textAlign:`center`,padding:`18px`}},bn?`এই মাসে কোনো এন্ট্রি নেই`",
+        "replace":  "colSpan:8,style:{textAlign:`center`,padding:`18px`}},bn?`এই মাসে কোনো এন্ট্রি নেই`"
+    },
+    {
+        "in":  "app",
+        "find":  "children:O(e3.commissionPerLiter)}",
+        "replace":  "children:O(e3.commissionPerLiter||((Number(e3.quantity)\u003e0\u0026\u0026Number(e3.totalCommission)\u003e0)?Math.round(Number(e3.totalCommission)/Number(e3.quantity)*100)/100:0))}"
+    },
+    {
+        "in":  "app",
+        "find":  "e4.totalPrice,e4.commissionPerLiter,e4.totalCommission,e4.collectionAmount",
+        "replace":  "e4.totalPrice,(e4.commissionPerLiter||((Number(e4.quantity)\u003e0\u0026\u0026Number(e4.totalCommission)\u003e0)?Math.round(Number(e4.totalCommission)/Number(e4.quantity)*100)/100:0)),e4.totalCommission,e4.collectionAmount"
+    },
+    {
+        "find":  "totalMonthlyTransportCost:g3,totalMonthlyOfficeExpenses:_2,",
+        "replace":  "totalMonthlyTransportCost:g3,totalMonthlyMaintenanceCost:a3.reduce((e4,t4)=\u003ee4+(Number(t4.maintenanceCost)||0),0),totalMonthlyOfficeExpenses:_2,"
+    },
+    {
+        "find":  "summaryAdvanceAmount:scsH,summaryNetPayableAmount:v3,",
+        "replace":  "summaryAdvanceAmount:scsH+a3.reduce((e4,t4)=\u003ee4+(Number(t4.maintenanceCost)||0),0),summaryNetPayableAmount:v3-a3.reduce((e4,t4)=\u003ee4+(Number(t4.maintenanceCost)||0),0),"
+    },
+    {
+        "find":  "children:O(e2.totalMonthlyTransportCost)},void 0,false,{fileName:j,lineNumber:182,columnNumber:15},void 0)]},void 0,true,{fileName:j,lineNumber:176,columnNumber:13},void 0),",
+        "replace":  "children:O(e2.totalMonthlyTransportCost)},void 0,false,{fileName:j,lineNumber:182,columnNumber:15},void 0)]},void 0,true,{fileName:j,lineNumber:176,columnNumber:13},void 0),(0,b.jsxDEV)(`tr`,{className:`hover:bg-slate-50/60 dark:hover:bg-slate-800/40`,children:[(0,b.jsxDEV)(`td`,{className:`border border-slate-800 dark:border-slate-400 py-1.5 text-center`,children:`11`},`mn1`),(0,b.jsxDEV)(`td`,{className:`border border-slate-800 dark:border-slate-400 py-1.5 px-3`,children:[(0,b.jsxDEV)(`span`,{className:`font-semibold`,children:`Total Monthly Maintenance Cost`},`mn2a`),(0,b.jsxDEV)(`span`,{className:`text-[10px] text-orange-600 block font-normal`,children:`(From Transport Cost Report · employee advance, added to Advance Amount)`},`mn2b`)]},`mn2`),(0,b.jsxDEV)(`td`,{className:`border border-slate-800 dark:border-slate-400 py-1.5 px-3 text-right font-bold`,children:O(e2.totalMonthlyMaintenanceCost)},`mn3`)]},`scsMaintRow`),"
+    },
+    {
+        "find":  "children:`11`},void 0,false,{fileName:j,lineNumber:189,",
+        "replace":  "children:`12`},void 0,false,{fileName:j,lineNumber:189,"
+    },
+    {
+        "find":  "children:`12`},void 0,false,{fileName:j,lineNumber:208,",
+        "replace":  "children:`13`},void 0,false,{fileName:j,lineNumber:208,"
+    },
+    {
+        "find":  "rowSpan:12,",
+        "replace":  "rowSpan:13,",
+        "all":  true
+    },
+    {
+        "find":  "[`11`,`Total Monthly Office Expenses`",
+        "replace":  "[`11`,`Total Monthly Maintenance Cost (employee advance)`,e2.totalMonthlyMaintenanceCost,``,``,``,``],[`12`,`Total Monthly Office Expenses`"
+    },
+    {
+        "find":  "[`12`,`Total Monthly Salary`",
+        "replace":  "[`13`,`Total Monthly Salary`"
+    },
+    {
+        "find":  "var setup=function(kind){if(kind!==`sign`)setOpen(false);if(ctx.isEditUnlocked)runSetup(kind);else setPinFor(kind)};",
+        "replace":  "var __tb=_.useState(`loan`),tab2=__tb[0],setTab2=__tb[1];var setup=function(kind){if(kind!==`sign`)setOpen(false);runSetup(kind)};_.useEffect(function(){var k9=window.__scsSetupWanted;if(!k9)return;var t9=setTimeout(function(){window.__scsSetupWanted=``;if(k9===`loan`)ctx.setActiveTab(`admin`);else runSetup(k9)},3500);return function(){clearTimeout(t9)}},[]);"
+    },
+    {
+        "find":  "bn?`রিপোর্ট সেটআপ`:`Report Setup`",
+        "replace":  "bn?`রিপোর্ট সেটআপ → Admin Console`:`Report Setup → Admin Console`"
+    },
+    {
+        "find":  "h2===`loans`\u0026\u0026(0,b.jsxDEV)(`div`",
+        "replace":  "h2===`loans`\u0026\u0026!window.__scsLoanSetup\u0026\u0026_.createElement(`div`,{key:`scsLoanMoved`,className:`rounded-2xl p-4 text-sm font-bold bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700`},`Employee loan setup moved to SCS Admin Console → Report setup → Loan. / কর্মচারী লোন সেটআপ এখন SCS Admin Console → রিপোর্ট সেটআপ → লোন এ।`),h2===`loans`\u0026\u0026window.__scsLoanSetup\u0026\u0026(0,b.jsxDEV)(`div`"
+    },
+    {
+        "find":  "[r2,i2]=(0,_.useState)(false),[a2,o2]=(0,_.useState)(`en`)",
+        "replace":  "[r2,i2]=(0,_.useState)(()=\u003ewindow.SCS_ROLE===`admin`),[a2,o2]=(0,_.useState)(`en`)"
+    },
+    {
+        "find":  "(0,_.useEffect)(()=\u003e{e2||(u2(``),f2(false),p2.current=false)},[e2]);",
+        "replace":  "(0,_.useEffect)(()=\u003e{e2||(u2(``),f2(false),p2.current=false)},[e2]);(0,_.useEffect)(()=\u003e{if(e2\u0026\u0026window.SCS\u0026\u0026SCS.role===`admin`\u0026\u0026SCS.adminPin){let k9=a2===`admin`?o2(SCS.adminPin):s2(SCS.adminPin);k9\u0026\u0026(n2(),t2())}},[e2]);"
+    },
+    {
+        "find":  "},[e2,l2]),e2?",
+        "replace":  "},[e2,l2]),e2\u0026\u0026!(window.SCS\u0026\u0026SCS.role===`admin`)?"
+    },
+    {
+        "find":  "h2===`backup`\u0026\u0026(0,b.jsxDEV)(ScsDriveCard,{}),h2===`backup`\u0026\u0026(0,b.jsxDEV)(ScsAutoBackupCard,{}),h2===`backup`\u0026\u0026(0,b.jsxDEV)(ScsAdminPinCard,{}),h2===`backup`\u0026\u0026(0,b.jsxDEV)(ScsExportCard,{}),h2===`backup`\u0026\u0026(0,b.jsxDEV)(ScsBackupCard,{}),h2===`backup`\u0026\u0026(0,b.jsxDEV)(`div`,{className:`bg-white dark:bg-slate-900 rounded-2xl p-4",
+        "replace":  "false\u0026\u0026(0,b.jsxDEV)(`div`,{className:`bg-white dark:bg-slate-900 rounded-2xl p-4"
+    },
+    {
+        "find":  "(`button`,{type:`button`,onClick:()=\u003eg2(`music`),",
+        "replace":  "(`button`,{type:`button`,\"data-scs-gone\":1,onClick:()=\u003eg2(`music`),"
+    },
+    {
+        "find":  "(`button`,{type:`button`,onClick:()=\u003eg2(`deployment`),",
+        "replace":  "(`button`,{type:`button`,\"data-scs-gone\":1,onClick:()=\u003eg2(`deployment`),"
+    },
+    {
+        "find":  "`৪. লোগো, পারমিশন ও ব্যাকআপ`:`4. Logo, Control \u0026 Backup`",
+        "replace":  "`২. অনুমতি ও ইম্পোর্ট`:`2. Permissions \u0026 Import`"
+    },
+    {
+        "find":  "`লোন মাস্টার, রবীন্দ্র সংগীত, অ্যাপস স্ক্রিপ্ট, লোগো ও পারমিশন`:`Employee loans, Rabindra Sangeet, Apps Script, logo \u0026 permissions`",
+        "replace":  "`লোন মাস্টার ও পারমিশন`:`Employee loans \u0026 permissions`"
+    },
+    {
+        "find":  "if(k9===`loan`)ctx.setActiveTab(`admin`);else runSetup(k9)",
+        "replace":  "if(k9===`loan`)ctx.setActiveTab(`admin`);else setup(k9)"
+    },
+    {
+        "in":  "app",
+        "find":  "(0,_.useEffect)(()=\u003e{let e3=de2.find(e4=\u003ee4.employeeId===x2),t3=pe2[x2]||{empId:x2,employeeName:e3?e3.nameOfEmployee:``,totalLoanAmount:0,monthlyDeduction:0,startMonth:`2026-01`,isActiveThisMonth:false,totalDeductedSoFar:0,remainingLoan:0,notes:``};S2({...t3,employeeName:e3?e3.nameOfEmployee:t3.employeeName})},[x2,pe2]);",
+        "replace":  "(0,_.useEffect)(()=\u003e{if(de2.length\u0026\u0026!de2.some(e4=\u003ee4.employeeId===x2))fe2(de2[0].employeeId)},[x2,de2.map(e4=\u003ee4.employeeId).join()]);let scsLB=(0,_.useRef)({id:``,j:``});(0,_.useEffect)(()=\u003e{let e3=de2.find(e4=\u003ee4.employeeId===x2),t3=pe2[x2]||{empId:x2,employeeName:e3?e3.nameOfEmployee:``,totalLoanAmount:0,monthlyDeduction:0,startMonth:`2026-01`,isActiveThisMonth:false,totalDeductedSoFar:0,remainingLoan:0,notes:``};let n9={...t3,employeeName:e3?e3.nameOfEmployee:t3.employeeName};if(scsLB.current.id===x2\u0026\u0026JSON.stringify(he2)!==scsLB.current.j)return;scsLB.current={id:x2,j:JSON.stringify(n9)};S2(n9)},[x2,JSON.stringify(pe2[x2]||null),(de2.find(e4=\u003ee4.employeeId===x2)||{}).nameOfEmployee]);"
+    },
+    {
+        "in":  "app",
+        "find":  "let ge2=t3=\u003e{t3.preventDefault();",
+        "replace":  "let ge2=t3=\u003e{t3.preventDefault();if(window.__scsLoadOk!==true){l2(e2===`bn`?`ডাটা এখনো লোড হয়নি — কয়েক সেকেন্ড পরে আবার Save চাপুন`:`Data is still loading. Press Save again in a few seconds.`,`error`);return}"
+    },
+    {
+        "in":  "app",
+        "find":  "s3={...pe2,[x2]:o3};i2(s3),",
+        "replace":  "s3={...pe2,[x2]:o3};scsLB.current={id:x2,j:JSON.stringify(o3)},S2(o3),i2(s3),"
+    },
+    {
+        "in":  "app",
+        "find":  "Ee2=e3=\u003e{var next={...stateRef.current,[l2]:e3};",
+        "replace":  "Ee2=e3=\u003e{if(window.__scsLoadOk===void 0\u0026\u0026typeof google!==`undefined`\u0026\u0026google.script\u0026\u0026google.script.run\u0026\u0026google.script.run.getManualAppState){pe2(a2===`bn`?`ডাটা এখনো লোড হচ্ছে — একটু পরে আবার করুন`:`Data is still loading. Please try again in a moment.`,`error`);return}var next={...stateRef.current,[l2]:e3};"
+    },
+    {
+        "in":  "app",
+        "find":  "ze2=e3=\u003e{Ee2({...w2,loans:e3})}",
+        "replace":  "ze2=e3=\u003e{let o9=w2.loans||{},t9=new Date().toISOString(),n9={},f9=r9=\u003eJSON.stringify([Number(r9.totalLoanAmount)||0,Number(r9.monthlyDeduction)||0,r9.startMonth||``,!!r9.isActiveThisMonth,Number(r9.totalDeductedSoFar)||0,r9.notes||``]);Object.keys(e3||{}).forEach(k9=\u003e{let a9=e3[k9],b9=o9[k9],c9=b9?f9(a9)!==f9(b9):(Number(a9.totalLoanAmount)||0)\u003e0||(Number(a9.monthlyDeduction)||0)\u003e0;n9[k9]=c9?{...a9,editedAt:t9}:b9\u0026\u0026b9.editedAt?{...a9,editedAt:b9.editedAt}:a9});Ee2({...w2,loans:n9})}"
+    },
+    {
+        "in":  "app",
+        "find":  "l2(i3)},[e2,r2.loans,n2])",
+        "replace":  "l2(i3)},[e2,JSON.stringify(r2.loans||{}),n2.map(e9=\u003ee9.employeeId).join()])"
+    },
+    {
+        "in":  "app",
+        "find":  "if(e2\u0026\u0026window.SCS\u0026\u0026SCS.role===`admin`\u0026\u0026SCS.adminPin)",
+        "replace":  "if(e2\u0026\u0026window.SCS\u0026\u0026SCS.superDirect \u0026\u0026 SCS.superDirect())"
+    },
+    {
+        "in":  "app",
+        "find":  "},[e2,l2]),e2\u0026\u0026!(window.SCS\u0026\u0026SCS.role===`admin`)?",
+        "replace":  "},[e2,l2]),e2\u0026\u0026!(window.SCS\u0026\u0026SCS.superDirect \u0026\u0026 SCS.superDirect())?"
+    },
+    {
+        "in":  "app",
+        "find":  "[r2,i2]=(0,_.useState)(()=\u003ewindow.SCS_ROLE===`admin`)",
+        "replace":  "[r2,i2]=(0,_.useState)(()=\u003e!!(window.SCS\u0026\u0026SCS.superDirect \u0026\u0026 SCS.superDirect()))"
+    },
+    {
+        "find":  "(`button`,{type:`button`,onClick:()=\u003eg2(`backup`),",
+        "replace":  "(`button`,{type:`button`,\"data-scs-gone\":1,onClick:()=\u003eg2(`backup`),"
+    },
+    {
+        "find":  "[h2,g2]=(0,_.useState)(`loans`)",
+        "replace":  "[h2,g2]=(0,_.useState)(`loans`),[scsLo,setScsLo]=(0,_.useState)(false)"
+    },
+    {
+        "find":  "h2===`loans`\u0026\u0026!window.__scsLoanSetup\u0026\u0026_.createElement(",
+        "replace":  "h2===`loans`\u0026\u0026_.createElement(`div`,{key:`scsLoanRun`,className:`bg-white dark:bg-slate-900 rounded-2xl p-4 shadow-sm border border-slate-200 dark:border-slate-800 flex flex-wrap items-center justify-between gap-3`},_.createElement(`div`,null,_.createElement(`div`,{className:`text-sm font-bold text-slate-900 dark:text-white`},e2===`bn`?`চলতি মাসে লোন কাটবে কি না`:`Deduct loan this month?`),_.createElement(`div`,{className:`text-[11px] text-slate-500`},(e2===`bn`?`রানিং মাস: `:`Running month: `)+m2+(e2===`bn`?` — প্রতিজন কর্মচারীর জন্য চালু / বন্ধ করুন`:` — switch it on / off for each employee`))),_.createElement(`button`,{type:`button`,onClick:()=\u003esetScsLo(true),className:`px-4 py-2 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold cursor-pointer`},e2===`bn`?`লোন কর্তন নিয়ন্ত্রণ`:`Loan deduction control`)),h2===`loans`\u0026\u0026(0,b.jsxDEV)(on,{isOpen:scsLo,onClose:()=\u003esetScsLo(false),salaries:n2.salaries||[]},void 0,false,{fileName:H,lineNumber:1,columnNumber:1},void 0),h2===`loans`\u0026\u0026!window.__scsLoanSetup\u0026\u0026_.createElement("
+    },
+    {
+        "find":  "onSettings:()=\u003eo2(true),settingsTitle:`Loan Setup`,children:[",
+        "replace":  "onSettings:()=\u003eo2(true),settingsTitle:`Loan Setup`,children:[n2\u0026\u0026(0,b.jsxDEV)(`button`,{type:`button`,onClick:()=\u003eo2(true),className:`no-print mb-2 px-3 py-1.5 rounded-xl bg-pink-600 hover:bg-pink-700 text-white text-xs font-bold cursor-pointer`,children:t2===`bn`?`💰 চলতি মাসের লোন কর্তন`:`💰 This month loan deduction`},void 0,false,{fileName:B,lineNumber:1,columnNumber:1},void 0),"
+    },
+    {
+        "in":  "app",
+        "find":  "E2(`div`,{className:`scs-sp-nav`},E2(`div`,{className:`scs-gh`},bn?`সাধারণ`:`General`),item(`🕘`,bn?`অ্যাক্টিভিটি লগ হিস্টোরি`:`Activity Log History`,bn?`কে কখন কী করেছে (ডানে দেখুন)`:`Who did what, when (shown here)`,function(){},true),item(`⬇`,bn?`রিপোর্ট এক্সপোর্ট`:`Export Reports`,`PDF / CSV`,function(){window.dispatchEvent(new CustomEvent(`scs-open-export`))}),E2(`div`,{className:`scs-gh`},bn?`রিপোর্ট সেটআপ → Admin Console`:`Report Setup → Admin Console`),item(`📦`,bn?`স্টোর সেটআপ`:`Store Setup`,bn?`প্রোডাক্ট সিরিয়াল ও প্যাক`:`Product order \u0026 pack`,function(){setup(`store`)}),item(`🧾`,bn?`প্রিভিয়াস ডিউ সেটআপ`:`Previous Due Setup`,bn?`ডিউ সামারি`:`Due Summary`,function(){setup(`prevdue`)}),item(`💰`,bn?`লোন সেটআপ`:`Loan Setup`,bn?`কর্মচারী লোন ও কিস্তি`:`Employee loans`,function(){setup(`loan`)}),item(`✍️`,bn?`সিগনেচার সেটআপ`:`Signature Setup`,bn?`রিপোর্টের নিচের সই`:`Report signatures`,function(){setup(`sign`)})),",
+        "replace":  "E2(`div`,{className:`scs-sp-nav`},E2(`div`,{className:`scs-gh`},bn?`রিপোর্ট সেটিংস`:`Report Settings`),item(`💰`,bn?`চলতি মাসের লোন কর্তন`:`This month loan deduction`,bn?`এই মাসের স্যালারিতে লোন কাটবে কি না (চালু / বন্ধ)`:`Loan deducted from salary this month? (On / Off)`,function(){setup(`loan`)},tab2!==`log`),item(`🕘`,bn?`অ্যাক্টিভিটি লগ`:`Activity Log`,bn?`কে কখন কী বদলেছে — আন্ডু / রিডু`:`Who changed what - Undo / Redo`,function(){setTab2(`log`)},tab2===`log`)),"
+    },
+    {
+        "in":  "app",
+        "find":  "E2(`div`,{className:`scs-sp-main`},E2(ScsActivityLog,{inline:true,onClose:function(){}}))",
+        "replace":  "E2(`div`,{className:`scs-sp-main`},tab2===`log`?E2(`iframe`,{src:SCS.url(`/activity.html`)+`?embed=1\u0026app=monthly-report`,style:{width:`100%`,height:`calc(100vh - 150px)`,minHeight:`420px`,border:0,borderRadius:`12px`,background:`#fff`}}):E2(ScsInlineBox,{title:bn?`চলতি মাসের লোন কর্তন`:`This month loan deduction`,onClose:function(){}},E2(`p`,{className:`scs-muted`,style:{marginBottom:`12px`,lineHeight:`1.6`}},bn?`এই মাসে কোন কোন কর্মীর স্যালারি থেকে লোনের কিস্তি কাটা হবে তা এখান থেকে চালু / বন্ধ করুন। মোট লোন ও শুরুর মাস Admin Console থেকে ঠিক হয়।`:`Switch on / off, for each employee, whether the loan installment is deducted from salary this month. Total loan and start month are set in the Admin Console.`),E2(`button`,{type:`button`,onClick:function(){setup(`loan`)},style:{background:`#db2777`,color:`#fff`,border:0,borderRadius:`12px`,padding:`8px 16px`,fontWeight:700,cursor:`pointer`}},bn?`খুলুন`:`Open`)))"
+    },
+  {"rx":",item\\(`🕘`,bn\\?`অ্যাক্টিভিটি লগ`:`Activity Log`,bn\\?`[^`]*`:`[^`]*`,function\\(\\)\\{setTab2\\(`log`\\)\\},tab2===`log`\\)","replace":""},
+  {"replace":".saveLogoDataUrl((window.SCS\u0026\u0026SCS.assetOf\u0026\u0026SCS.assetOf(file))||dataUrl,file.name,file.type)","in":"app","find":".saveLogoDataUrl(dataUrl,file.name,file.type)"},
+  {"in":"app","find":"engConExpense:Number(r5.engConExpense)||0,","replace":"engConExpense:e4.visitCost\u003e0?e4.visitCost:(e4.visitCost===0\u0026\u0026Number(r5.engConVisit)\u003e0\u0026\u0026Number(r5.engConVisit)===Number(r5.engConExpense))?0:Number(r5.engConExpense)||0,engConVisit:e4.visitCost===void 0?Number(r5.engConVisit)||0:e4.visitCost,"},
+    {"find":"unlockEditPin:s2,theme:c2}=le(),","replace":"unlockEditPin:s2,theme:c2,isSelectedMonthPrevious:pv9,allowUserEditPreviousMonths:al9}=le(),na9=!!window.SCS_ROLE&&a2!==`admin`&&!(window.SCS_ROLE===`admin`&&pv9&&!al9),"},
+    {"find":"let m2=e3=>{if(p2.current)return;","replace":"(0,_.useEffect)(()=>{if(e2&&na9){s2(`0000`)&&n2();t2()}},[e2]);let m2=e3=>{if(p2.current)return;"},
+    {"find":"if(!e2)return;let n3=e3=>{if(!p2.current)","replace":"if(!e2||na9)return;let n3=e3=>{if(!p2.current)"},
+    {"find":"e2&&!(window.SCS&&SCS.superDirect && SCS.superDirect())?(0,b.jsxDEV)(`div`,","replace":"e2&&!na9&&!(window.SCS&&SCS.superDirect && SCS.superDirect())?(0,b.jsxDEV)(`div`,"},
+    {"find":"ScsPinAsk=function(props){var ctx=le()","replace":"ScsPinAsk=function(props){var ctx=le();var na=!!window.SCS_ROLE&&!(window.SCS_ROLE===`admin`&&ctx.isSelectedMonthPrevious&&!ctx.allowUserEditPreviousMonths);return _.createElement(na?ScsNoPin:ScsPinAskPad,props)},ScsNoPin=function(props){var ctx=le(),bn=scsBn_(ctx),E2=_.createElement,r2=scsPinCheck_(ctx,`0000`);_.useEffect(function(){if(r2!==`ok`){ctx.showToast(bn?`পূর্ববর্তী মাস লকড — অ্যাডমিন অনুমতি দিলে এডিট করা যাবে`:`Previous month is locked — an admin can allow editing`,`error`);props.onClose();return}props.onOk(`0000`)},[]);return null},ScsPinAskPad=function(props){var ctx=le()"},
+    {"find":"if(String(cpin).length!==4||!vup(cpin))return;","replace":"if(!window.SCS_ROLE&&(String(cpin).length!==4||!vup(cpin)))return;"},
+    {"find":"E2(`div`,null,E2(`label`,{className:`block text-xs font-semibold mb-1`},lang===`bn`?`ইউজার পিন (৪ ডিজিট)`","replace":"!window.SCS_ROLE&&E2(`div`,null,E2(`label`,{className:`block text-xs font-semibold mb-1`},lang===`bn`?`ইউজার পিন (৪ ডিজিট)`"},
+    {"find":"if(pin.length!==4||!verify(pin)||!items.length)return;","replace":"if(!window.SCS_ROLE&&(pin.length!==4||!verify(pin))||!items.length)return;"},
+    {"find":"E2(`label`,{className:`block text-xs font-semibold mb-1`,key:`pl`},`4-digit PIN`),E2(`input`,{key:`pin`,type:`password`","replace":"!window.SCS_ROLE&&E2(`label`,{className:`block text-xs font-semibold mb-1`,key:`pl`},`4-digit PIN`),!window.SCS_ROLE&&E2(`input`,{key:`pin`,type:`password`"},
+    {"find":"k0=_.useState(false),ok=k0[0],setOk=k0[1];_.useEffect(function(){var h2=function(){setOpen(true)};window.addEventListener(`scs-open-export`","replace":"k0=_.useState(!!window.SCS_ROLE),ok=k0[0],setOk=k0[1];_.useEffect(function(){var h2=function(){setOpen(true)};window.addEventListener(`scs-open-export`"},
+    {"find":"var close=function(){setOpen(false);setOk(false);setPin(``)};","replace":"var close=function(){setOpen(false);setOk(!!window.SCS_ROLE);setPin(``)};"},
+    {"find":"(user PIN) to return a collection","replace":"to return a collection"},
+    {"find":"(ইউজার PIN দিয়ে)","replace":"","all":true},
+    {"find":"এডিট ও ডিলিট করতে প্রতিবার PIN লাগবে। ","replace":""},
+    {"find":"Edit and delete need the PIN every time. ","replace":""},
+  {"in":"app","find":"ScsEntryHistory=function(props){var ctx=le(),bn=scsBn_(ctx),E2=_.createElement,rep=props.rep,cd=ctx.currentData||{};var a0=_.useState(null),ask=a0[0],setAsk=a0[1];var e0=_.useState(null),editing=e0[0],setEditing=e0[1];var q0=_.useState(``),q=q0[0],setQ=q0[1];","replace":"ScsEntryHistory=function(props){var ctx=le(),bn=scsBn_(ctx),E2=_.createElement,rep=props.rep,cd=ctx.currentData||{};var a0=_.useState(null),ask=a0[0],setAsk=a0[1];var e0=_.useState(null),editing=e0[0],setEditing=e0[1];var q0=_.useState(``),q=q0[0],setQ=q0[1];var so0=_.useState(`new`),so=so0[0],setSo=so0[1];var ty0=_.useState(``),ty=ty0[0],setTy=ty0[1];"},
+  {"in":"app","find":"var ql=q.trim().toLowerCase(),shown=","replace":"var whats=[];items.forEach(function(r2){if(r2.what\u0026\u0026whats.indexOf(r2.what)\u003c0)whats.push(r2.what)});if(so===`old`)items.reverse();if(ty)items=items.filter(function(r2){return r2.what===ty});var ql=q.trim().toLowerCase(),shown="},
+  {"in":"app","find":"onChange:function(ev){setQ(ev.target.value)}}),E2(`span`,{className:`scs-chip`},shown.length","replace":"onChange:function(ev){setQ(ev.target.value)}}),E2(`select`,{className:`scs-in`,style:{width:`auto`,flex:`0 0 auto`},value:so,onChange:function(ev){setSo(ev.target.value)}},E2(`option`,{value:`new`},bn?`নতুন আগে`:`Newest first`),E2(`option`,{value:`old`},bn?`পুরনো আগে`:`Oldest first`)),E2(`select`,{className:`scs-in`,style:{width:`auto`,flex:`0 0 auto`,maxWidth:`200px`},value:ty,onChange:function(ev){setTy(ev.target.value)}},E2(`option`,{value:``},bn?`সব ধরন`:`All types`),whats.map(function(w2){return E2(`option`,{key:w2,value:w2},w2)})),E2(`span`,{className:`scs-chip`},shown.length"},
+  {"in":"app","find":"+liveMonthLabel_(ctx.selectedMonth),onClose:props.onClose,wide:true}","replace":"+liveMonthLabel_(ctx.selectedMonth),onClose:props.onClose,wide:true,full:true}"},
+  {"in":"app","find":"E2(`tr`,{key:it2.id||i2},E2(`td`,null,i2+1)","replace":"E2(`tr`,{key:it2.id||i2},E2(`td`,{style:{whiteSpace:`nowrap`}},E2(`button`,{type:`button`,className:`scs-eye no-print`,title:bn?`এন্ট্রিটা দেখুন / এডিট`:`View / edit this entry`,dangerouslySetInnerHTML:{__html:window.SCS_EYE_SVG||`👁`},onClick:function(ev){if(!window.SCS_ENTRY_VIEW)return;var es=function(s){return String(s==null?``:s).replace(/[\u0026\u003c\u003e\"]/g,function(c){return{\"\u0026\":`\u0026amp;`,\"\u003c\":`\u0026lt;`,\"\u003e\":`\u0026gt;`,\u0027\"\u0027:`\u0026quot;`}[c]})},r0=it2.raw||{};window.SCS_ENTRY_VIEW(ev.currentTarget,(bn?`এন্ট্রি — `:`Entry — `)+es(report),[[bn?`তারিখ`:`Date`,es(it2.date||``)],[bn?`আইটেম`:`Item`,`\u003cb\u003e`+es(it2.item||``)+`\u003c/b\u003e`],[bn?`ধরন`:`Type`,es(it2.what||``)],[bn?`অ্যামাউন্ট`:`Amount`,`\u003cb\u003e`+es((it2.sign===`=`?`= `:``)+showAmt(it2))+`\u003c/b\u003e`],[bn?`নোট`:`Note`,es(it2.note||``)],[bn?`কে দিয়েছেন`:`Entered by`,es(r0.by||it2.by||``)],[bn?`কখন`:`When`,es(r0.at||it2.at||``)],[bn?`এডিট করেছেন`:`Edited by`,es(r0.editedBy||``)]],function(){setAsk({kind:`edit`,it:it2})})}}),i2+1)"},
+  {"find": ",(0,b.jsxDEV)(`th`,{className:`py-2 px-2 border border-slate-600 w-24 text-center no-print`,children:`Action`},void 0,false,{fileName:P,lineNumber:141,columnNumber:15},void 0)", "replace": ""},
+  {"find": ",(0,b.jsxDEV)(`td`,{className:`py-1.5 px-2 text-center border border-slate-300 dark:border-slate-700 no-print`,children:(0,b.jsxDEV)(`button`,{type:`button`,onClick:()=>window.dispatchEvent(new CustomEvent(`scs-open-return`,{detail:{orderNo:e3.orderNo,collectionId:e3.id}})),className:`px-2 py-1 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 text-xs font-bold cursor-pointer`,children:t3===`bn`?`\u09ab\u09c7\u09b0\u09a4`:`Return`},void 0,false,{fileName:P,lineNumber:196,columnNumber:19},void 0)},void 0,false,{fileName:P,lineNumber:195,columnNumber:17},void 0)", "replace": ""},
+  {"find": ",(0,b.jsxDEV)(`td`,{className:`py-2 px-2 border border-slate-400 no-print`},void 0,false,{fileName:P,lineNumber:208,columnNumber:17},void 0)", "replace": ""},
+  {"find": "colSpan:7,className:`py-1.5 px-4 border border-slate-400 text-slate-700 dark:text-slate-300 italic`,children:ee2", "replace": "colSpan:6,className:`py-1.5 px-4 border border-slate-400 text-slate-700 dark:text-slate-300 italic`,children:ee2"},
+  {"find": "var editSpec=function(it2){if(rep===4)return{values", "replace": "var doRet=function(it2,on){var m2={...cd},now=new Date().toISOString();m2.collections=(cd.collections||[]).map(function(c2){if(c2.id!==it2.id)return c2;if(on)return{...c2,returned:true,returnedAt:now,returnedBy:window.__scsRole||``};var n2={...c2,returned:false};delete n2.returnedAt;delete n2.returnedBy;return n2});save(m2,{action:on?`Return Entry`:`Undo Return`,report,item:it2.item,details:`Collection `+scsFmt_(it2.amount)+` \u00b7 `+it2.date});ctx.showToast(on?bn?`\u098f\u09a8\u09cd\u099f\u09cd\u09b0\u09bf \u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8\u09c7 \u0997\u09c7\u099b\u09c7`:`Entry returned`:bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u09ac\u09be\u09a4\u09bf\u09b2 \u2014 \u0986\u09ac\u09be\u09b0 \u0995\u09be\u09b2\u09c7\u0995\u09b6\u09a8\u09c7 \u098f\u09b8\u09c7\u099b\u09c7`:`Return undone \u2014 back in collection`,`success`)};var editSpec=function(it2){if(rep===4)return{values"},
+  {"find": "E2(`button`,{type:`button`,className:`scs-mini scs-mini-d`,onClick:function(){setAsk({kind:`del`,it:it2})}},bn?`\u09a1\u09bf\u09b2\u09bf\u099f`:`Delete`)", "replace": "rep===4?it2.raw&&it2.raw.returned?E2(`button`,{type:`button`,className:`scs-mini`,onClick:function(){setAsk({kind:`unret`,it:it2})}},bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u09ac\u09be\u09a4\u09bf\u09b2`:`Undo return`):E2(`button`,{type:`button`,className:`scs-mini scs-mini-d`,onClick:function(){setAsk({kind:`ret`,it:it2})}},bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8`:`Return`):E2(`button`,{type:`button`,className:`scs-mini scs-mini-d`,onClick:function(){setAsk({kind:`del`,it:it2})}},bn?`\u09a1\u09bf\u09b2\u09bf\u099f`:`Delete`)"},
+  {"find": "title:ask.kind===`del`?bn?`\u09a1\u09bf\u09b2\u09bf\u099f \u09a8\u09bf\u09b6\u09cd\u099a\u09bf\u09a4 \u0995\u09b0\u09a4\u09c7 PIN \u09a6\u09bf\u09a8`:`Enter PIN to delete`:bn?`\u098f\u09a1\u09bf\u099f \u0995\u09b0\u09a4\u09c7 PIN \u09a6\u09bf\u09a8`:`Enter PIN to edit`", "replace": "title:ask.kind===`del`?bn?`\u09a1\u09bf\u09b2\u09bf\u099f \u09a8\u09bf\u09b6\u09cd\u099a\u09bf\u09a4 \u0995\u09b0\u09a4\u09c7 PIN \u09a6\u09bf\u09a8`:`Enter PIN to delete`:ask.kind===`ret`?bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u09a8\u09bf\u09b6\u09cd\u099a\u09bf\u09a4 \u0995\u09b0\u09a4\u09c7 PIN \u09a6\u09bf\u09a8`:`Enter PIN to return`:ask.kind===`unret`?bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u09ac\u09be\u09a4\u09bf\u09b2 \u0995\u09b0\u09a4\u09c7 PIN \u09a6\u09bf\u09a8`:`Enter PIN to undo the return`:bn?`\u098f\u09a1\u09bf\u099f \u0995\u09b0\u09a4\u09c7 PIN \u09a6\u09bf\u09a8`:`Enter PIN to edit`"},
+  {"find": "if(a2.kind===`del`)doDelete(a2.it);else setEditing(a2.it)", "replace": "if(a2.kind===`del`)doDelete(a2.it);else if(a2.kind===`ret`)doRet(a2.it,true);else if(a2.kind===`unret`)doRet(a2.it,false);else setEditing(a2.it)"},
+  {"find": "scsDel=row=>{if(!r2){l2(n2===`bn`?`\u0986\u0997\u09c7 Edit \u09ae\u09c7\u09a8\u09c1 \u0985\u09a8 \u0995\u09b0\u09c1\u09a8 `:`Turn on Edit mode first (user PIN)`,`error`);return}if(!window.confirm(n2===`bn`?`\"${row.productName} (${row.packSize})\" \u09aa\u09cd\u09b0\u09cb\u09a1\u09be\u0995\u09cd\u099f\u099f\u09bf \u09a4\u09be\u09b2\u09bf\u0995\u09be \u09a5\u09c7\u0995\u09c7 \u09ae\u09c1\u099b\u09c7 \u09ab\u09c7\u09b2\u09ac\u09c7\u09a8?`:`Delete \"${row.productName} (${row.packSize})\" from the product list?`))return;let k2=(liveText_(row.productName)+`|`+liveText_(row.packSize)).toLowerCase(),dk=Array.isArray(e2.deletedProducts)?e2.deletedProducts:[],keep=(e2.storeProducts||[]).filter(p3=>(liveText_(p3.productName)+`|`+liveText_(p3.packSize)).toLowerCase()!==k2);s2({...e2,storeProducts:keep,deletedProducts:dk.includes(k2)?dk:[...dk,k2]});l2(n2===`bn`?`\u09aa\u09cd\u09b0\u09cb\u09a1\u09be\u0995\u09cd\u099f \u09a1\u09bf\u09b2\u09bf\u099f \u09b9\u09af\u09bc\u09c7\u099b\u09c7`:`Product deleted`,`success`)}", "replace": "scsDel=row=>{if(!window.confirm(n2===`bn`?`\"${row.productName} (${row.packSize})\" \u09aa\u09cd\u09b0\u09cb\u09a1\u09be\u0995\u09cd\u099f\u099f\u09bf \u09a4\u09be\u09b2\u09bf\u0995\u09be \u09a5\u09c7\u0995\u09c7 \u09ae\u09c1\u099b\u09c7 \u09ab\u09c7\u09b2\u09ac\u09c7\u09a8?`:`Delete \"${row.productName} (${row.packSize})\" from the product list?`))return;if(!(window.SCS&&SCS.askAdminPin)){l2(n2===`bn`?`\u0985\u09cd\u09af\u09be\u09a1\u09ae\u09bf\u09a8 \u0985\u09cd\u09af\u09be\u0995\u09cd\u09b8\u09c7\u09b8 \u09b2\u09be\u0997\u09ac\u09c7`:`Admin access is required`,`error`);return}SCS.askAdminPin().then(__ok=>{if(!__ok)return;let k2=(liveText_(row.productName)+`|`+liveText_(row.packSize)).toLowerCase(),dk=Array.isArray(e2.deletedProducts)?e2.deletedProducts:[],keep=(e2.storeProducts||[]).filter(p3=>(liveText_(p3.productName)+`|`+liveText_(p3.packSize)).toLowerCase()!==k2);s2({...e2,storeProducts:keep,deletedProducts:dk.includes(k2)?dk:[...dk,k2]});l2(n2===`bn`?`\u09aa\u09cd\u09b0\u09cb\u09a1\u09be\u0995\u09cd\u099f \u09a1\u09bf\u09b2\u09bf\u099f \u09b9\u09af\u09bc\u09c7\u099b\u09c7`:`Product deleted`,`success`)})}"},
+  {"find": "var ty0=_.useState(``),ty=ty0[0],setTy=ty0[1];", "replace": "var ty0=_.useState(``),ty=ty0[0],setTy=ty0[1];var rd0=_.useState(null),rd=rd0[0],setRd=rd0[1];var rm0=_.useState(`full`),rmode=rm0[0],setRmode=rm0[1];var rs0=_.useState(``),rsel=rs0[0],setRsel=rs0[1];"},
+  {"find": "var doRet=function(it2,on){", "replace": "var doRetMany=function(ids,it2){var set={};ids.forEach(function(i3){set[i3]=1});var now=new Date().toISOString(),sum=0,m2={...cd};m2.collections=(cd.collections||[]).map(function(c2){if(!set[c2.id])return c2;sum+=Number(c2.collectedAmount)||0;return{...c2,returned:true,returnedAt:now,returnedBy:window.__scsRole||``}});save(m2,{action:`Return Entry`,report,item:it2.item,details:ids.length+` collection(s) \u00b7 `+scsFmt_(sum)});ctx.showToast(bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u09b9\u09af\u09bc\u09c7\u099b\u09c7`:`Returned`,`success`)};var doRet=function(it2,on){"},
+  {"find": "else if(a2.kind===`ret`)doRet(a2.it,true)", "replace": "else if(a2.kind===`ret`){setRd(a2.it);setRmode(`full`);setRsel(a2.it.id)}"},
+  {"find": "ask&&E2(ScsPinAsk,{title:ask.kind===`del`", "replace": "rd&&function(){var no=String(rd.raw.orderNo||``).trim().toLowerCase(),sib=(cd.collections||[]).filter(function(c2){return!c2.returned&&String(c2.orderNo||``).trim().toLowerCase()===no}),tot=sib.reduce(function(s2,c2){return s2+(Number(c2.collectedAmount)||0)},0);return E2(ScsModal,{title:(bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u2014 `:`Return \u2014 `)+(rd.raw.orderNo||rd.item),onClose:function(){setRd(null)},z:9500},E2(`p`,{className:`scs-muted`,style:{marginBottom:`8px`}},rd.item),E2(`label`,{style:{display:`flex`,gap:`8px`,alignItems:`center`,marginBottom:`6px`}},E2(`input`,{type:`radio`,checked:rmode===`full`,onChange:function(){setRmode(`full`)}}),(bn?`\u09ab\u09c1\u09b2 \u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u2014 \u098f\u0987 \u0985\u09b0\u09cd\u09a1\u09be\u09b0\u09c7\u09b0 \u09b8\u09ac \u0995\u09bf\u09b8\u09cd\u09a4\u09bf (`:`Full return \u2014 all installments (`)+sib.length+` \u00b7 `+scsFmt_(tot)+`)`),E2(`label`,{style:{display:`flex`,gap:`8px`,alignItems:`center`,marginBottom:`6px`}},E2(`input`,{type:`radio`,checked:rmode===`one`,onChange:function(){setRmode(`one`)}}),bn?`\u09aa\u09be\u09b0\u09cd\u09b6\u09bf\u09af\u09bc\u09be\u09b2 \u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u2014 \u098f\u0995\u099f\u09bf \u09a8\u09bf\u09b0\u09cd\u09a6\u09bf\u09b7\u09cd\u099f \u0995\u09bf\u09b8\u09cd\u09a4\u09bf`:`Partial return \u2014 one installment`),rmode===`one`&&E2(`select`,{className:`scs-in`,value:rsel,onChange:function(ev){setRsel(ev.target.value)}},sib.map(function(c2,i2){return E2(`option`,{key:c2.id,value:c2.id},`#`+(i2+1)+` \u2014 `+c2.collectionDate+` \u2014 \u09f3 `+scsFmt_(c2.collectedAmount))})),E2(`div`,{className:`scs-actions`},E2(`button`,{type:`button`,className:`scs-btn scs-btn-o`,onClick:function(){setRd(null)}},bn?`\u09ac\u09be\u09a4\u09bf\u09b2`:`Cancel`),E2(`button`,{type:`button`,className:`scs-btn scs-btn-p`,disabled:!sib.length||rmode===`one`&&!sib.some(function(c2){return c2.id===rsel}),onClick:function(){var ids=rmode===`full`?sib.map(function(c2){return c2.id}):[rsel];var r0=rd;setRd(null);doRetMany(ids,r0)}},bn?`\u09b0\u09bf\u099f\u09be\u09b0\u09cd\u09a8 \u0995\u09b0\u09c1\u09a8`:`Return`)))}(),ask&&E2(ScsPinAsk,{title:ask.kind===`del`"},
+  {"find": "disabled:pin.length!==4||!items.length,className:`px-5 py-2.5", "replace": "disabled:!window.SCS_ROLE&&pin.length!==4||!items.length,className:`px-5 py-2.5"},
+  {"find": "setRsel(a2.it.id)};else if(a2.kind===`unret`)", "replace": "setRsel(a2.it.id)}else if(a2.kind===`unret`)"}
+]
